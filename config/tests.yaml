@@ -779,6 +779,217 @@ scenarios:
     name: vsphere-8.0.3-1
 
 
+- name: 1vm-ibm-1tb-cold-iscsi-toehold-tc15-5
+  testcase: 15.5
+  case: IBM-ISC-C-01V-LRG-01
+  description: "IBM 1VM 1TB cold ISCSI — Toehold"
+  VMsPrefix: ibm-1tb-75-usage-iscsi
+  total_vms: 1
+  MigrationType: cold
+  method: toehold
+  PlanMigrationName: 1vm-ibm-1tb-cold-iscsi-toehold-tc15-5
+  TargetMigrationNS: 1vm-ibm-1tb-cold-iscsi-toehold-tc15-5
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 1vm-ibm-1tb-cold-fc-toehold-tc15-6
+  testcase: 15.6
+  case: IBM-FC-C-01V-LRG-01
+  description: "IBM 1VM 1TB cold FC — Toehold"
+  VMsPrefix: ibm-1tb-75-usage-fc
+  total_vms: 1
+  MigrationType: cold
+  method: toehold
+  PlanMigrationName: 1vm-ibm-1tb-cold-fc-toehold-tc15-6
+  TargetMigrationNS: 1vm-ibm-1tb-cold-fc-toehold-tc15-6
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 1vm-ibm-1tb-366gb-usage-dynamic-fio-warm-iscsi-toehold-tc15-7
+  testcase: 15.7
+  case: IBM-ISC-W-01V-LRG-02
+  description: "IBM 1VM 1TB FIO warm ISCSI — Toehold"
+  VMsPrefix: ibm-fio-1tb-warm-iscsi
+  total_vms: 1
+  MigrationType: warm
+  method: toehold
+  PlanMigrationName: 1vm-ibm-1tb-366gb-usage-dynamic-fio-warm-iscsi-toehold-tc15-7
+  TargetMigrationNS: 1vm-ibm-1tb-366gb-usage-dynamic-fio-warm-iscsi-toehold-tc15-7
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  TotalPreCopies: 10
+  TestTimeoutInHours: 24
+  wait_for_final_snapshot_consolidation: 'false'
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 1vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-8
+  testcase: 15.8
+  case: IBM-ISC-W-01V-MDK-01
+  description: "IBM 1VM 2disk warm ISCSI — Toehold"
+  VMsPrefix: ibm-rhel79-50gb-20usage-2disks-iscsi-vm
+  total_vms: 1
+  MigrationType: warm
+  method: toehold
+  PlanMigrationName: 1vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-8
+  TargetMigrationNS: 1vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-8
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 10vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-9
+  testcase: 15.9
+  case: IBM-ISC-C-10V-STD-01
+  description: "IBM 10VMs cold ISCSI — Toehold"
+  VMsPrefix: ibm-rhel79-50gb-70usage-iscsi-vm
+  total_vms: 10
+  MigrationType: cold
+  method: toehold
+  PlanMigrationName: 10vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-9
+  TargetMigrationNS: 10vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-9
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 50vm-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-10
+  testcase: '15.10'
+  case: IBM-FC-C-50V-STD-01
+  description: "IBM 50VMs cold FC — Toehold"
+  VMsPrefix: ibm-rhel79-50gb-70usage-fc-vm
+  total_vms: 50
+  MigrationType: cold
+  method: toehold
+  PlanMigrationName: 50vm-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-10
+  TargetMigrationNS: 50vm-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-10
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 80vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-11
+  testcase: '15.11'
+  case: IBM-ISC-C-80V-STD-01
+  description: "IBM 80VMs cold ISCSI — Toehold"
+  VMsPrefix: ibm-rhel79-50gb-70usage-iscsi-vm
+  total_vms: 80
+  MigrationType: cold
+  method: toehold
+  PlanMigrationName: 80vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-11
+  TargetMigrationNS: 80vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-11
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 136vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-12
+  testcase: '15.12'
+  case: IBM-ISC-W-136V-MDK-01
+  description: "IBM 136VMs 2disks warm ISCSI — Toehold"
+  VMsPrefix: ibm-rhel79-50gb-20usage-2disks-iscsi-vm
+  total_vms: 136
+  MigrationType: warm
+  method: toehold
+  PlanMigrationName: 136vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-12
+  TargetMigrationNS: 136vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-12
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  MaxVMInflight: 100
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 1vm-ibm-rhel79-50gb-70usage-warm-fc-toehold-tc15-13
+  testcase: '15.13'
+  case: IBM-FC-W-01V-STD-01
+  description: "IBM 1VM warm FC — Toehold"
+  VMsPrefix: ibm-rhel79-50gb-70usage-fc-vm
+  total_vms: 1
+  MigrationType: warm
+  method: toehold
+  PlanMigrationName: 1vm-ibm-rhel79-50gb-70usage-warm-fc-toehold-tc15-13
+  TargetMigrationNS: 1vm-ibm-rhel79-50gb-70usage-warm-fc-toehold-tc15-13
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 10vm-ibm-mixed-1disk-50gb-35usage-cold-fc-toehold-tc15-14
+  testcase: '15.14'
+  case: IBM-FC-C-10V-MOS-01
+  description: "IBM 10VMs mixed (5 RHEL + 5 Win) cold FC — Toehold"
+  VMsPrefix: "ibm-rhel79-50gb-70usage-fc-vm|ibm-win2019-fc-vm"
+  total_vms: 10
+  MixedVMs: true
+  MigrationType: cold
+  method: toehold
+  PlanMigrationName: 10vm-ibm-mixed-1disk-50gb-35usage-cold-fc-toehold-tc15-14
+  TargetMigrationNS: 10vm-ibm-mixed-1disk-50gb-35usage-cold-fc-toehold-tc15-14
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 50vm-soak-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-15
+  testcase: '15.15'
+  case: IBM-FC-C-50V-SOK-01
+  description: "IBM 50VMs soak cold FC (50 loops) — Toehold"
+  VMsPrefix: ibm-rhel79-50gb-70usage-fc-vm
+  total_vms: 50
+  MigrationType: cold
+  method: toehold
+  PlanMigrationName: 50vm-soak-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-15
+  TargetMigrationNS: 50vm-soak-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-15
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 50
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
+- name: 10vms-ibm-50gb-35usage-warm-multiplans-fc-toehold-tc15-16
+  testcase: '15.16'
+  case: ANY-ANY-W-10V-MPL-01
+  description: "IBM 10vms multi-plan warm FC — Toehold"
+  VMsPrefix: ibm-rhel79-50gb-70usage-fc-vm
+  total_vms: 10
+  NumOfPlans: 10
+  NumOfVMsPerPlan: 1
+  MigrationType: warm
+  method: toehold
+  PlanMigrationName: 10vms-ibm-50gb-35usage-warm-multiplans-fc-toehold-tc15-16
+  TargetMigrationNS: 10vms-ibm-50gb-35usage-warm-multiplans-fc-toehold-tc15-16
+  SourceMTVns: openshift-mtv
+  VDDKURL: "${TOEHOLD_IMAGE}"
+  MaxLoopCycles: 1
+  provider:
+    url: "https://${VCENTER_HOSTNAME}/sdk"
+    name: vsphere-8.0.3-1
+
   # Netapp ASA Baseline
 - name: 1vm-asa-1disk-50gb-35usage-cold-tc10-0
   testcase: 10.0
