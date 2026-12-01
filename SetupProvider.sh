@@ -318,6 +318,90 @@ EnsureControllerVddkImage()
   return 1
 }
 
+# Ensure a CopyApplianceTemplate exists for the vSphere provider (Toehold prerequisite).
+# MTV plans stay CopyApplianceTemplateNotReady until this CR is Ready.
+EnsureCopyApplianceTemplate()
+{
+  : "${CopyApplianceFolder:=/Perf/vm/Perf_ToeHold}"
+  : "${CopyApplianceDatastore:=PerfTest-VC8-1-FC-10TB-IBM}"
+  : "${CopyApplianceNetwork:=VM Network}"
+  : "${CopyApplianceTemplateName:=mtv-copy-appliance-${provider_name}}"
+  : "${CopyApplianceBaseDiskImage:=registry.redhat.io/rhel9/rhel-guest-image:9.5}"
+  : "${CopyApplianceBuilderImage:=}"
+  local catpl_name="copy-appliance-${provider_name}"
+  local builder_line=""
+
+  if [[ -z "${CopyApplianceBuilderImage}" ]]; then
+    CopyApplianceBuilderImage="$(_forklift_operator_image COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE)"
+  fi
+  if [[ -n "${CopyApplianceBuilderImage}" ]]; then
+    builder_line="  builderImage: ${CopyApplianceBuilderImage}"
+  fi
+
+  echo "------------------------------------------------------------------------------------"
+  echo "Ensuring CopyApplianceTemplate for Toehold:"
+  echo "  name:       ${catpl_name}"
+  echo "  provider:   ${provider_name}"
+  echo "  folder:     ${CopyApplianceFolder}"
+  echo "  datastore:  ${CopyApplianceDatastore}"
+  echo "  network:    ${CopyApplianceNetwork}"
+  echo "  template:   ${CopyApplianceTemplateName}"
+  echo "  baseDisk:   ${CopyApplianceBaseDiskImage}"
+  echo "------------------------------------------------------------------------------------"
+
+  # Controller also reads the base-disk image from ForkliftController when empty on the CR path.
+  oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
+    -p "{\"spec\":{\"copy_appliance_template_base_disk_container_image_fqin\":\"${CopyApplianceBaseDiskImage}\"}}" \
+    2>/dev/null || true
+
+  cat > "$TempFolder/$YMLsFolder/CreateCopyApplianceTemplate.yaml" << __EOF__
+apiVersion: forklift.konveyor.io/v1beta1
+kind: CopyApplianceTemplate
+metadata:
+  name: ${catpl_name}
+  namespace: ${SourceMTVns}
+spec:
+  provider:
+    apiVersion: forklift.konveyor.io/v1beta1
+    kind: Provider
+    name: ${provider_name}
+    namespace: ${SourceMTVns}
+  folder: ${CopyApplianceFolder}
+  datastore: ${CopyApplianceDatastore}
+  network: ${CopyApplianceNetwork}
+  templateName: ${CopyApplianceTemplateName}
+${builder_line}
+  baseDisk:
+    containerImage: ${CopyApplianceBaseDiskImage}
+  resources:
+    cpu: 2
+    memoryMiB: 4096
+__EOF__
+
+  oc apply -f "$TempFolder/$YMLsFolder/CreateCopyApplianceTemplate.yaml"
+
+  echo "Waiting for CopyApplianceTemplate/${catpl_name} to become Ready..."
+  local attempt phase ready msg
+  for ((attempt=1; attempt<=60; attempt++)); do
+    ready=$(oc get copyappliancetemplate "$catpl_name" -n "$SourceMTVns" \
+      -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+    phase=$(oc get copyappliancetemplate "$catpl_name" -n "$SourceMTVns" \
+      -o jsonpath='{.status.phase}' 2>/dev/null || true)
+    msg=$(oc get copyappliancetemplate "$catpl_name" -n "$SourceMTVns" \
+      -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)
+    echo "  attempt ${attempt}/60 phase=${phase:-?} Ready=${ready:-?} ${msg}"
+    if [[ "$ready" == "True" ]]; then
+      echo "CopyApplianceTemplate/${catpl_name} is Ready"
+      return 0
+    fi
+    sleep 10
+  done
+
+  echo "ERROR: CopyApplianceTemplate/${catpl_name} did not become Ready" >&2
+  oc get copyappliancetemplate "$catpl_name" -n "$SourceMTVns" -o yaml >&2 || true
+  return 1
+}
+
 # Get Network, Datastore and ESXi Host of each VM using GOVC
 # That data will enable accurate mapping of VMs to networks, datastores and ESXi hosts
 CreateNetworkDatastoreHostsLists()
@@ -426,6 +510,11 @@ if [ $TotalRetriesCycles -ge $MaxRetriesCycles ]
 then
   echo "PROVIDER status is not 'Ready' , abort script"
   exit 1
+fi
+
+# Toehold needs a Ready CopyApplianceTemplate before Plans can proceed.
+if [[ "$method" == "toehold" ]]; then
+  EnsureCopyApplianceTemplate || exit 1
 fi
 
 TOKEN=$(oc whoami -t)
