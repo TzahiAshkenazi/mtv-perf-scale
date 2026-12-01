@@ -392,11 +392,12 @@ ResolveCopyAppliancePlacementFromSourceVM()
 EnsureCopyApplianceTemplate()
 {
   : "${CopyApplianceFolder:=/Perf/vm/Perf_ToeHold}"
-  : "${CopyApplianceTemplateName:=mtv-copy-appliance-${provider_name}}"
   : "${CopyApplianceBaseDiskImage:=registry.redhat.io/rhel9/rhel-guest-image:9.5}"
   : "${CopyApplianceBuilderImage:=}"
-  local catpl_name="copy-appliance-${provider_name}"
+  # MTV looks up the template by this exact name: <provider>-copy-appliance-template
+  local catpl_name="${provider_name}-copy-appliance-template"
   local builder_line=""
+  : "${CopyApplianceTemplateName:=${catpl_name}}"
 
   ResolveCopyAppliancePlacementFromSourceVM || return 1
 
@@ -414,7 +415,7 @@ EnsureCopyApplianceTemplate()
 
   echo "------------------------------------------------------------------------------------"
   echo "Ensuring CopyApplianceTemplate for Toehold:"
-  echo "  name:       ${catpl_name}"
+  echo "  name:       ${catpl_name}  (required MTV name)"
   echo "  provider:   ${provider_name}"
   echo "  folder:     ${CopyApplianceFolder}"
   echo "  datastore:  ${CopyApplianceDatastore}"
@@ -427,6 +428,13 @@ EnsureCopyApplianceTemplate()
   oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
     -p "{\"spec\":{\"copy_appliance_template_base_disk_container_image_fqin\":\"${CopyApplianceBaseDiskImage}\"}}" \
     2>/dev/null || true
+
+  # Provider settings used by MTV's copyApplianceTemplateSync (keep CR in sync).
+  oc patch provider "$provider_name" -n "$SourceMTVns" --type=merge \
+    -p "{\"spec\":{\"settings\":{\"copyApplianceDatastore\":\"${CopyApplianceDatastore}\",\"copyApplianceFolder\":\"${CopyApplianceFolder}\",\"copyApplianceNetwork\":\"${CopyApplianceNetwork}\"}}}"
+
+  # Drop wrongly named leftover from earlier automation (if present).
+  oc delete copyappliancetemplate "copy-appliance-${provider_name}" -n "$SourceMTVns" --ignore-not-found=true 2>/dev/null || true
 
   cat > "$TempFolder/$YMLsFolder/CreateCopyApplianceTemplate.yaml" << __EOF__
 apiVersion: forklift.konveyor.io/v1beta1
