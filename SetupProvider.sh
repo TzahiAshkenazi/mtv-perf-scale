@@ -318,18 +318,92 @@ EnsureControllerVddkImage()
   return 1
 }
 
+# Resolve datastore + network names from the first inventory VM matching VMsPrefix.
+# Used so Toehold CopyApplianceTemplate follows FC vs iSCSI source placement.
+ResolveCopyAppliancePlacementFromSourceVM()
+{
+  local prefix raw_vms vm_json ds_id net_id ds_name net_name
+  prefix="${VMsPrefix%%|*}"
+  prefix="${prefix%%[[:space:]]*}"
+  if [[ -z "$prefix" ]]; then
+    echo "ERROR: VMsPrefix is empty; cannot resolve CopyAppliance datastore/network" >&2
+    return 1
+  fi
+  if [[ -z "${TOKEN:-}" || -z "${ForkliftInventoryHost:-}" || -z "${ClusterID:-}" ]]; then
+    echo "ERROR: inventory TOKEN/ForkliftInventoryHost/ClusterID required before ResolveCopyAppliancePlacementFromSourceVM" >&2
+    return 1
+  fi
+
+  echo "Resolving CopyAppliance placement from source VMsPrefix='${prefix}' ..."
+  raw_vms=$(curl -sk -H "Authorization: Bearer $TOKEN" \
+    "https://${ForkliftInventoryHost}/providers/vsphere/${ClusterID}/vms" 2>/dev/null || true)
+  vm_json=$(printf '%s' "$raw_vms" | jq -c --arg p "$prefix" '
+    [.[] | select((.name // "") | startswith($p))] | .[0] // empty
+  ')
+  if [[ -z "$vm_json" || "$vm_json" == "null" ]]; then
+    echo "ERROR: no inventory VM found with prefix '${prefix}'" >&2
+    return 1
+  fi
+
+  ds_id=$(printf '%s' "$vm_json" | jq -r '.disks[0].datastore.id // empty')
+  net_id=$(printf '%s' "$vm_json" | jq -r '.networks[0].id // empty')
+  echo "  source VM: $(printf '%s' "$vm_json" | jq -r '.name')"
+
+  if [[ -z "${CopyApplianceDatastore:-}" ]]; then
+    if [[ -z "$ds_id" ]]; then
+      echo "ERROR: source VM has no disk datastore id" >&2
+      return 1
+    fi
+    ds_name=$(curl -sk -H "Authorization: Bearer $TOKEN" \
+      "https://${ForkliftInventoryHost}/providers/vsphere/${ClusterID}/datastores/${ds_id}" \
+      2>/dev/null | jq -r '.name // empty')
+    if [[ -z "$ds_name" ]]; then
+      echo "ERROR: could not resolve datastore name for ${ds_id}" >&2
+      return 1
+    fi
+    CopyApplianceDatastore="$ds_name"
+    echo "  datastore from source: ${CopyApplianceDatastore} (${ds_id})"
+  else
+    echo "  datastore override: ${CopyApplianceDatastore}"
+  fi
+
+  if [[ -z "${CopyApplianceNetwork:-}" ]]; then
+    if [[ -z "$net_id" ]]; then
+      echo "ERROR: source VM has no network id" >&2
+      return 1
+    fi
+    net_name=$(curl -sk -H "Authorization: Bearer $TOKEN" \
+      "https://${ForkliftInventoryHost}/providers/vsphere/${ClusterID}/networks/${net_id}" \
+      2>/dev/null | jq -r '.name // empty')
+    if [[ -z "$net_name" ]]; then
+      echo "ERROR: could not resolve network name for ${net_id}" >&2
+      return 1
+    fi
+    CopyApplianceNetwork="$net_name"
+    echo "  network from source: ${CopyApplianceNetwork} (${net_id})"
+  else
+    echo "  network override: ${CopyApplianceNetwork}"
+  fi
+}
+
 # Ensure a CopyApplianceTemplate exists for the vSphere provider (Toehold prerequisite).
 # MTV plans stay CopyApplianceTemplateNotReady until this CR is Ready.
+# Datastore/network default from the scenario source VM (FC or iSCSI); override via env if set.
 EnsureCopyApplianceTemplate()
 {
   : "${CopyApplianceFolder:=/Perf/vm/Perf_ToeHold}"
-  : "${CopyApplianceDatastore:=PerfTest-VC8-1-FC-10TB-IBM}"
-  : "${CopyApplianceNetwork:=VM Network}"
   : "${CopyApplianceTemplateName:=mtv-copy-appliance-${provider_name}}"
   : "${CopyApplianceBaseDiskImage:=registry.redhat.io/rhel9/rhel-guest-image:9.5}"
   : "${CopyApplianceBuilderImage:=}"
   local catpl_name="copy-appliance-${provider_name}"
   local builder_line=""
+
+  ResolveCopyAppliancePlacementFromSourceVM || return 1
+
+  if [[ -z "${CopyApplianceDatastore:-}" || -z "${CopyApplianceNetwork:-}" ]]; then
+    echo "ERROR: CopyApplianceDatastore/Network unresolved" >&2
+    return 1
+  fi
 
   if [[ -z "${CopyApplianceBuilderImage}" ]]; then
     CopyApplianceBuilderImage="$(_forklift_operator_image COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE)"
@@ -512,14 +586,16 @@ then
   exit 1
 fi
 
+TOKEN=$(oc whoami -t)
+ForkliftInventoryHost=$(oc get routes -n$SourceMTVns | grep forklift-inventory | awk {'print $2'})
+ClusterID=$(curl -H "Authorization: Bearer $TOKEN" https://$ForkliftInventoryHost/providers/vsphere -k 2>/dev/null | jq -r --arg name "$provider_name" '.[] | select(.name == $name) | .id')
+
 # Toehold needs a Ready CopyApplianceTemplate before Plans can proceed.
+# Placement (datastore/network) follows the scenario source VM so FC vs iSCSI both work.
 if [[ "$method" == "toehold" ]]; then
   EnsureCopyApplianceTemplate || exit 1
 fi
 
-TOKEN=$(oc whoami -t)
-ForkliftInventoryHost=$(oc get routes -n$SourceMTVns | grep forklift-inventory | awk {'print $2'})
-ClusterID=$(curl -H "Authorization: Bearer $TOKEN" https://$ForkliftInventoryHost/providers/vsphere -k 2>/dev/null | jq -r --arg name "$provider_name" '.[] | select(.name == $name) | .id') 
 TotalHosts=$(curl -H "Authorization: Bearer $TOKEN" https://$ForkliftInventoryHost/providers/vsphere/$ClusterID/hosts/ -k 2>/dev/null | jq '. | length')
 HostsID=$(curl -H "Authorization: Bearer $TOKEN" https://$ForkliftInventoryHost/providers/vsphere/$ClusterID/hosts/ -k 2>/dev/null | jq -r '.[].id')
 
