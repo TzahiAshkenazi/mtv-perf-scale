@@ -17,6 +17,24 @@ CheckProviderStatus()
 
 CreateSourceProvider()
 {
+  # Toehold: omit vddkInitImage so MTV falls back to copy-appliance (no VDDK/NFC image).
+  # VDDK/NFC: set vddkInitImage from VDDKURL (VDDK_IMAGE_8 or NFC_IMAGE).
+  local settings_yaml
+  if [[ "$method" == "toehold" || -z "${VDDKURL}" ]]; then
+    settings_yaml=$(cat <<'EOF'
+    sdkEndpoint: vcenter
+EOF
+)
+  else
+    settings_yaml=$(cat <<EOF
+    sdkEndpoint: vcenter
+    # VDDKURL from tests.yaml: VDDK_IMAGE_8 (method=vddk) or NFC_IMAGE (method=nfc)
+    # (do not expand image env vars in this comment — trailing newlines break YAML)
+    vddkInitImage: ${VDDKURL}
+EOF
+)
+  fi
+
 cat > $TempFolder/$YMLsFolder/CreateSourceProvider.yaml << __EOF__
 apiVersion: forklift.konveyor.io/v1beta1
 kind: Provider
@@ -27,16 +45,22 @@ spec:
   type: vsphere
   url: ${provider_url}
   settings:
-    sdkEndpoint: vcenter
-    # VDDKURL from tests.yaml: VDDK_IMAGE_8 (method=vddk) or NFC_IMAGE (method=nfc)
-    # (do not expand image env vars in this comment — trailing newlines break YAML)
-    vddkInitImage: ${VDDKURL}
+${settings_yaml}
   secret:
     name: ${ProviderSecretName}
     namespace: ${SourceMTVns}
 __EOF__
 
 oc apply -f $TempFolder/$YMLsFolder/CreateSourceProvider.yaml
+
+# oc apply does not remove a previously set vddkInitImage — clear it for Toehold.
+if [[ "$method" == "toehold" || -z "${VDDKURL}" ]]; then
+  echo "Removing provider vddkInitImage (Toehold / no transfer image)..."
+  oc patch provider "$provider_name" -n "$SourceMTVns" --type=json \
+    -p='[{"op":"remove","path":"/spec/settings/vddkInitImage"}]' 2>/dev/null \
+    || echo "vddkInitImage not set on provider (ok)"
+fi
+
 # Patch based on aio_enable
 if [ "$aio_enable" = true ]; then
   echo "Patching provider to enable useVddkAioOptimization..."
@@ -63,7 +87,6 @@ else
   ]' 2>/dev/null || echo "useVddkAioOptimization not set, no need to remove."
 fi
 }
-
 
 CreateProviderSecret()
 {
@@ -98,7 +121,8 @@ _forklift_operator_image()
 # Align ForkliftController images with transfer method.
 #   method=vddk (+ optional StorageOffload) → stock MTV images from operator
 #   method=nfc                              → Belay NFC controller/virt-v2v/deep-inspection images
-# Provider vddkInitImage is set separately from VDDKURL (VDDK_IMAGE_8 or NFC_IMAGE).
+#   method=toehold                          → stock MTV images + feature_copy_appliance; no VDDK image
+# Provider vddkInitImage is set separately from VDDKURL (VDDK_IMAGE_8 or NFC_IMAGE; empty for toehold).
 ApplyTransferStackImages()
 {
   local offload="${StorageOffload:-false}"
@@ -109,7 +133,7 @@ ApplyTransferStackImages()
 
   echo "------------------------------------------------------------------------------------"
   echo "Transfer stack: mode=${mode}"
-  echo "  provider vddkInitImage (transfer): ${VDDKURL}"
+  echo "  provider vddkInitImage (transfer): ${VDDKURL:-<empty>}"
   echo "  StorageOffload: ${offload}"
   echo "------------------------------------------------------------------------------------"
 
@@ -117,13 +141,17 @@ ApplyTransferStackImages()
     echo "ERROR: StorageOffload=true is not supported with method=nfc (use method=vddk for offload)" >&2
     exit 1
   fi
+  if [[ "$offload" == "true" && "$method" == "toehold" ]]; then
+    echo "ERROR: StorageOffload=true is not supported with method=toehold (use method=vddk for offload)" >&2
+    exit 1
+  fi
 
   local controller_img virt_v2v_img virt_v2v_xfs_img deep_img deep_xfs_img vddk_img
   local patch_json
 
   case "$method" in
-    vddk)
-      # Stock MTV images — used for plain VDDK and for VDDK+offload
+    vddk|toehold)
+      # Stock MTV images — VDDK / VDDK+offload / Toehold (copy-appliance fallback)
       controller_img="$(_forklift_operator_image CONTROLLER_IMAGE)"
       virt_v2v_img="$(_forklift_operator_image VIRT_V2V_IMAGE)"
       virt_v2v_xfs_img="$(_forklift_operator_image VIRT_V2V_IMAGE_XFS)"
@@ -156,13 +184,27 @@ PY
 )
       oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge -p "$patch_json"
       # Belay NFC left vddk_image=go-nfc; remove so provider vddkInitImage is the source of truth
+      # (Toehold also requires no global vddk_image so copy-appliance can be the fallback.)
       oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=json \
         -p='[{"op":"remove","path":"/spec/vddk_image"}]' 2>/dev/null \
         || echo "vddk_image not set on ForkliftController (ok)"
-      # Controller pods read VDDK_IMAGE from this ConfigMap (envFrom) — must clear NFC leftover
-      echo "Setting forklift-controller-config VDDK_IMAGE -> ${VDDKURL}"
-      oc patch configmap forklift-controller-config -n "$SourceMTVns" --type=merge \
-        -p "{\"data\":{\"VDDK_IMAGE\":\"${VDDKURL}\"}}"
+
+      if [[ "$method" == "toehold" ]]; then
+        echo "Enabling ForkliftController feature_copy_appliance (Toehold)..."
+        oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
+          -p '{"spec":{"feature_copy_appliance":"true"}}'
+        echo "Clearing forklift-controller-config VDDK_IMAGE (Toehold needs no transfer image)"
+        oc patch configmap forklift-controller-config -n "$SourceMTVns" --type=merge \
+          -p '{"data":{"VDDK_IMAGE":""}}'
+      else
+        echo "Disabling ForkliftController feature_copy_appliance (VDDK path)..."
+        oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
+          -p '{"spec":{"feature_copy_appliance":"false"}}' 2>/dev/null || true
+        # Controller pods read VDDK_IMAGE from this ConfigMap (envFrom) — must clear NFC leftover
+        echo "Setting forklift-controller-config VDDK_IMAGE -> ${VDDKURL}"
+        oc patch configmap forklift-controller-config -n "$SourceMTVns" --type=merge \
+          -p "{\"data\":{\"VDDK_IMAGE\":\"${VDDKURL}\"}}"
+      fi
       ;;
     nfc)
       # Belay NFC Forklift builds (override via NFC_* env if needed)
@@ -198,6 +240,9 @@ print(json.dumps({"spec": {
 PY
 )
       oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge -p "$patch_json"
+      echo "Disabling ForkliftController feature_copy_appliance (NFC path)..."
+      oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
+        -p '{"spec":{"feature_copy_appliance":"false"}}' 2>/dev/null || true
       echo "Setting forklift-controller-config VDDK_IMAGE -> ${NFC_CONTROLLER_VDDK_IMAGE}"
       oc patch configmap forklift-controller-config -n "$SourceMTVns" --type=merge \
         -p "{\"data\":{\"VDDK_IMAGE\":\"${NFC_CONTROLLER_VDDK_IMAGE}\"}}"
@@ -212,11 +257,12 @@ PY
   # NFC→VDDK: Belay leftovers (or a late reconcile) can rewrite CM back to go-nfc after
   # the first patch; envFrom is fixed at pod start, so we must re-patch + re-roll until
   # both CM and running controller podenv match before SetupProvider continues.
+  # Toehold: empty string (no transfer image).
   local cm_vddk="${VDDKURL}"
   [[ "$method" == "nfc" ]] && cm_vddk="${NFC_CONTROLLER_VDDK_IMAGE:-$VDDKURL}"
+  [[ "$method" == "toehold" ]] && cm_vddk=""
   EnsureControllerVddkImage "$cm_vddk" || exit 1
 }
-
 # Patch forklift-controller-config VDDK_IMAGE and verify every Running controller pod
 # has the same value via printenv. Re-roll as needed (max ~2 minutes).
 EnsureControllerVddkImage()
@@ -304,17 +350,16 @@ MaxRetriesCycles=60    # 10min timeout
 # Change due to new configuration with cloud99 LTA
 : ${HostNetwork="Migration"}
 
-# Migration method from tests.yaml (vddk default; nfc uses VDDKURL=${NFC_IMAGE})
+# Migration method from tests.yaml:
+#   vddk    → VDDKURL=${VDDK_IMAGE_8}
+#   nfc     → VDDKURL=${NFC_IMAGE}
+#   toehold → VDDKURL empty (no provider image; feature_copy_appliance fallback)
 : ${method:=vddk}
 case "$method" in
-  vddk|nfc)
-    ;;
-  toehold)
-    echo "ERROR: method=toehold is not supported yet" >&2
-    exit 1
+  vddk|nfc|toehold)
     ;;
   *)
-    echo "ERROR: unsupported method='$method' (expected: vddk|nfc)" >&2
+    echo "ERROR: unsupported method='$method' (expected: vddk|nfc|toehold)" >&2
     exit 1
     ;;
 esac
@@ -322,7 +367,12 @@ esac
 # Trim CR/LF/spaces from Bitwarden values (UI paste often adds a trailing newline)
 VDDKURL="$(printf '%s' "${VDDKURL}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 
-if [[ -z "${VDDKURL}" ]]; then
+# Toehold must not carry a leftover image from a previous scenario / Bitwarden expand.
+if [[ "$method" == "toehold" ]]; then
+  VDDKURL=""
+fi
+
+if [[ -z "${VDDKURL}" && "$method" != "toehold" ]]; then
   echo "ERROR: VDDKURL is empty for method=$method" >&2
   if [[ "$method" == "nfc" ]]; then
     echo "  For NFC set NFC_IMAGE in Bitwarden (tests.yaml uses VDDKURL: \${NFC_IMAGE})" >&2
@@ -335,7 +385,7 @@ fi
 : ${StorageOffload:=false}
 echo "Migration method: ${method}"
 echo "StorageOffload: ${StorageOffload}"
-echo "Provider vddkInitImage: ${VDDKURL}"
+echo "Provider vddkInitImage: ${VDDKURL:-<empty>}"
 echo "HostNetwork (ESXi VMkernel for Host CR): ${HostNetwork}"
 if [[ "$method" == "vddk" && "$StorageOffload" == "true" ]]; then
   echo "Mode: VDDK + storage offload (stock MTV controller/virt-v2v images)"
@@ -343,6 +393,8 @@ elif [[ "$method" == "vddk" ]]; then
   echo "Mode: VDDK transfer (stock MTV controller/virt-v2v images)"
 elif [[ "$method" == "nfc" ]]; then
   echo "Mode: NFC Belay (NFC transfer image + Belay ForkliftController images)"
+elif [[ "$method" == "toehold" ]]; then
+  echo "Mode: Toehold / copy-appliance (no VDDK image; feature_copy_appliance=true)"
 fi
 
 if [[ -z "${esx_os_user}" || -z "${esx_os_pw}" ]]; then

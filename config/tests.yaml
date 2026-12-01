@@ -704,7 +704,7 @@ scenarios:
   PlanMigrationName: 1vm-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-0
   TargetMigrationNS: 1vm-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-0
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -721,7 +721,7 @@ scenarios:
   PlanMigrationName: 1vm-ibm-1disk-50gb-35usage-warm-iscsi-toehold-tc15-1
   TargetMigrationNS: 1vm-ibm-1disk-50gb-35usage-warm-iscsi-toehold-tc15-1
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -738,7 +738,7 @@ scenarios:
   PlanMigrationName: 1vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-2
   TargetMigrationNS: 1vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-2
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -755,7 +755,7 @@ scenarios:
   PlanMigrationName: 10vm-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-3
   TargetMigrationNS: 10vm-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-3
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -772,7 +772,7 @@ scenarios:
   PlanMigrationName: 10vm-ibm-1disk-50gb-35usage-warm-fc-toehold-tc15-4
   TargetMigrationNS: 10vm-ibm-1disk-50gb-35usage-warm-fc-toehold-tc15-4
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -790,7 +790,7 @@ scenarios:
   PlanMigrationName: 1vm-ibm-1tb-cold-iscsi-toehold-tc15-5
   TargetMigrationNS: 1vm-ibm-1tb-cold-iscsi-toehold-tc15-5
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -807,7 +807,7 @@ scenarios:
   PlanMigrationName: 1vm-ibm-1tb-cold-fc-toehold-tc15-6
   TargetMigrationNS: 1vm-ibm-1tb-cold-fc-toehold-tc15-6
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -824,7 +824,7 @@ scenarios:
   PlanMigrationName: 1vm-ibm-1tb-366gb-usage-dynamic-fio-warm-iscsi-toehold-tc15-7
   TargetMigrationNS: 1vm-ibm-1tb-366gb-usage-dynamic-fio-warm-iscsi-toehold-tc15-7
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   TotalPreCopies: 10
   TestTimeoutInHours: 24
@@ -844,7 +844,7 @@ scenarios:
   PlanMigrationName: 1vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-8
   TargetMigrationNS: 1vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-8
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -861,7 +861,7 @@ scenarios:
   PlanMigrationName: 10vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-9
   TargetMigrationNS: 10vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-9
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -878,7 +878,7 @@ scenarios:
   PlanMigrationName: 50vm-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-10
   TargetMigrationNS: 50vm-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-10
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -895,7 +895,7 @@ scenarios:
   PlanMigrationName: 80vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-11
   TargetMigrationNS: 80vm-ibm-1disk-50gb-35usage-cold-iscsi-toehold-tc15-11
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -912,7 +912,7 @@ scenarios:
   PlanMigrationName: 136vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-12
   TargetMigrationNS: 136vm-ibm-2disk-50gb-35usage-warm-iscsi-toehold-tc15-12
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   MaxVMInflight: 100
   provider:
@@ -930,7 +930,7 @@ scenarios:
   PlanMigrationName: 1vm-ibm-rhel79-50gb-70usage-warm-fc-toehold-tc15-13
   TargetMigrationNS: 1vm-ibm-rhel79-50gb-70usage-warm-fc-toehold-tc15-13
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -948,7 +948,7 @@ scenarios:
   PlanMigrationName: 10vm-ibm-mixed-1disk-50gb-35usage-cold-fc-toehold-tc15-14
   TargetMigrationNS: 10vm-ibm-mixed-1disk-50gb-35usage-cold-fc-toehold-tc15-14
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -965,7 +965,7 @@ scenarios:
   PlanMigrationName: 50vm-soak-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-15
   TargetMigrationNS: 50vm-soak-ibm-1disk-50gb-35usage-cold-fc-toehold-tc15-15
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 50
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
@@ -984,7 +984,7 @@ scenarios:
   PlanMigrationName: 10vms-ibm-50gb-35usage-warm-multiplans-fc-toehold-tc15-16
   TargetMigrationNS: 10vms-ibm-50gb-35usage-warm-multiplans-fc-toehold-tc15-16
   SourceMTVns: openshift-mtv
-  VDDKURL: "${TOEHOLD_IMAGE}"
+  VDDKURL: ""
   MaxLoopCycles: 1
   provider:
     url: "https://${VCENTER_HOSTNAME}/sdk"
