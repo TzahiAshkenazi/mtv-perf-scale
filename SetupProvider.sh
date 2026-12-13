@@ -151,7 +151,22 @@ ApplyTransferStackImages()
 
   case "$method" in
     vddk|toehold)
-      # Stock MTV images — VDDK / VDDK+offload / Toehold (copy-appliance fallback)
+      # VDDK / VDDK+offload / Toehold: leave Belay NFC stack and restore stock MTV images.
+      # Valid VDDK cycles need a pullable virt-v2v-rhel10 that supports --no-fstrim (controller
+      # passes that flag). Do not substitute rhel9 — that fails guest conversion.
+      #
+      # 1) Drop NFC Belay overrides (and any prior pins) so we start from a clean CR.
+      # 2) Re-apply stock images from forklift-operator RELATED env (same as a fresh VDDK install).
+      echo "Clearing ForkliftController image overrides (remove NFC Belay leftovers)..."
+      oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=json -p='[
+        {"op":"remove","path":"/spec/controller_image_fqin"},
+        {"op":"remove","path":"/spec/virt_v2v_image_fqin"},
+        {"op":"remove","path":"/spec/virt_v2v_image_xfs_fqin"},
+        {"op":"remove","path":"/spec/deep_inspection_image_fqin"},
+        {"op":"remove","path":"/spec/deep_inspection_image_xfs_fqin"},
+        {"op":"remove","path":"/spec/vddk_image"}
+      ]' 2>/dev/null || echo "  (some image fields already unset — ok)"
+
       controller_img="$(_forklift_operator_image CONTROLLER_IMAGE)"
       virt_v2v_img="$(_forklift_operator_image VIRT_V2V_IMAGE)"
       virt_v2v_xfs_img="$(_forklift_operator_image VIRT_V2V_IMAGE_XFS)"
@@ -163,7 +178,30 @@ ApplyTransferStackImages()
         exit 1
       fi
 
-      echo "Applying stock MTV ForkliftController images (clearing any NFC Belay leftovers)..."
+      # iib-5-0-1-2 ships mtv-virt-v2v-rhel10@sha256:6083469c… which is not pullable here
+      # (manifest unknown / btrfs-tenant unauthorized). Valid VDDK runs on this lab used the
+      # mtv-candidate rhel10 image (supports --no-fstrim). Optional STOCK_* env overrides
+      # let us pin that known-good stock set without inventing a rhel9 substitute.
+      if [[ -n "${STOCK_CONTROLLER_IMAGE:-}" ]]; then controller_img="$STOCK_CONTROLLER_IMAGE"; fi
+      if [[ -n "${STOCK_VIRT_V2V_IMAGE:-}" ]]; then virt_v2v_img="$STOCK_VIRT_V2V_IMAGE"; fi
+      if [[ -n "${STOCK_VIRT_V2V_IMAGE_XFS:-}" ]]; then virt_v2v_xfs_img="$STOCK_VIRT_V2V_IMAGE_XFS"; fi
+      if [[ -n "${STOCK_DEEP_INSPECTION_IMAGE:-}" ]]; then deep_img="$STOCK_DEEP_INSPECTION_IMAGE"; fi
+      if [[ -n "${STOCK_DEEP_INSPECTION_IMAGE_XFS:-}" ]]; then deep_xfs_img="$STOCK_DEEP_INSPECTION_IMAGE_XFS"; fi
+
+      # iib-5-0-1-2 RELATED virt-v2v-rhel10@6083469c is unpublished here. Restore the same
+      # mtv-candidate stock set used by last valid VDDK cycles on this lab (rhel10 + --no-fstrim).
+      if [[ "$virt_v2v_img" == *sha256:6083469c8af13cbeacb4dec3a34535ad6bd4d82b89c04f04dcb264974c06bb61* && -z "${STOCK_VIRT_V2V_IMAGE:-}" ]]; then
+        echo "WARN: forklift-operator VIRT_V2V_IMAGE is unpullable on this cluster:"
+        echo "  $virt_v2v_img"
+        echo "Restoring stock images from last valid VDDK run (mtv-candidate rhel10, supports --no-fstrim)."
+        controller_img="${STOCK_CONTROLLER_IMAGE:-registry.redhat.io/mtv-candidate/mtv-controller-rhel9@sha256:a7d03876c3cda77dd7ada5278d3e59224c57eb0f68b7f470848965c0f4174118}"
+        virt_v2v_img="${STOCK_VIRT_V2V_IMAGE:-registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel10@sha256:5ee87b3a958268a30578ff50ef763cf18aa6d48c00bc892dab4c85972ff29cb7}"
+        virt_v2v_xfs_img="${STOCK_VIRT_V2V_IMAGE_XFS:-registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel9@sha256:cabd2b27bb86ff9dcc70b8b97ac4ace1b10d3dc5c40dff6d54fb98ca6d7d8233}"
+        deep_img="${STOCK_DEEP_INSPECTION_IMAGE:-registry.redhat.io/mtv-candidate/mtv-deep-inspection-rhel10@sha256:616707c96bde12ae9642437c4d64611ef8b3436674038b7394377b3dced503cf}"
+        deep_xfs_img="${STOCK_DEEP_INSPECTION_IMAGE_XFS:-registry.redhat.io/mtv-candidate/mtv-deep-inspection-rhel9@sha256:9421f7cb5a508cdb800144126486460d5dc8b9bca2e0850593458e5363ec4574}"
+      fi
+
+      echo "Applying stock MTV ForkliftController images..."
       echo "  controller:     $controller_img"
       echo "  virt_v2v:       $virt_v2v_img"
       echo "  virt_v2v_xfs:   $virt_v2v_xfs_img"
@@ -183,11 +221,6 @@ print(json.dumps({"spec": {
 PY
 )
       oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge -p "$patch_json"
-      # Belay NFC left vddk_image=go-nfc; remove so provider vddkInitImage is the source of truth
-      # (Toehold also requires no global vddk_image so copy-appliance can be the fallback.)
-      oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=json \
-        -p='[{"op":"remove","path":"/spec/vddk_image"}]' 2>/dev/null \
-        || echo "vddk_image not set on ForkliftController (ok)"
 
       if [[ "$method" == "toehold" ]]; then
         echo "Enabling ForkliftController feature_copy_appliance (Toehold)..."
