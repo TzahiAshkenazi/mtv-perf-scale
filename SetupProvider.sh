@@ -17,6 +17,24 @@ CheckProviderStatus()
 
 CreateSourceProvider()
 {
+  # Toehold: omit vddkInitImage so MTV falls back to copy-appliance (no VDDK/NFC image).
+  # VDDK/NFC: set vddkInitImage from VDDKURL (VDDK_IMAGE_8 or NFC_IMAGE).
+  local settings_yaml
+  if [[ "$method" == "toehold" || -z "${VDDKURL}" ]]; then
+    settings_yaml=$(cat <<'EOF'
+    sdkEndpoint: vcenter
+EOF
+)
+  else
+    settings_yaml=$(cat <<EOF
+    sdkEndpoint: vcenter
+    # VDDKURL from tests.yaml: VDDK_IMAGE_8 (method=vddk) or NFC_IMAGE (method=nfc)
+    # (do not expand image env vars in this comment — trailing newlines break YAML)
+    vddkInitImage: ${VDDKURL}
+EOF
+)
+  fi
+
 cat > $TempFolder/$YMLsFolder/CreateSourceProvider.yaml << __EOF__
 apiVersion: forklift.konveyor.io/v1beta1
 kind: Provider
@@ -27,16 +45,22 @@ spec:
   type: vsphere
   url: ${provider_url}
   settings:
-    sdkEndpoint: vcenter
-    # VDDKURL from tests.yaml: VDDK_IMAGE_8 (method=vddk) or NFC_IMAGE (method=nfc)
-    # (do not expand image env vars in this comment — trailing newlines break YAML)
-    vddkInitImage: ${VDDKURL}
+${settings_yaml}
   secret:
     name: ${ProviderSecretName}
     namespace: ${SourceMTVns}
 __EOF__
 
 oc apply -f $TempFolder/$YMLsFolder/CreateSourceProvider.yaml
+
+# oc apply does not remove a previously set vddkInitImage — clear it for Toehold.
+if [[ "$method" == "toehold" || -z "${VDDKURL}" ]]; then
+  echo "Removing provider vddkInitImage (Toehold / no transfer image)..."
+  oc patch provider "$provider_name" -n "$SourceMTVns" --type=json \
+    -p='[{"op":"remove","path":"/spec/settings/vddkInitImage"}]' 2>/dev/null \
+    || echo "vddkInitImage not set on provider (ok)"
+fi
+
 # Patch based on aio_enable
 if [ "$aio_enable" = true ]; then
   echo "Patching provider to enable useVddkAioOptimization..."
@@ -63,7 +87,6 @@ else
   ]' 2>/dev/null || echo "useVddkAioOptimization not set, no need to remove."
 fi
 }
-
 
 CreateProviderSecret()
 {
@@ -98,7 +121,8 @@ _forklift_operator_image()
 # Align ForkliftController images with transfer method.
 #   method=vddk (+ optional StorageOffload) → stock MTV images from operator
 #   method=nfc                              → Belay NFC controller/virt-v2v/deep-inspection images
-# Provider vddkInitImage is set separately from VDDKURL (VDDK_IMAGE_8 or NFC_IMAGE).
+#   method=toehold                          → stock MTV images + feature_copy_appliance; no VDDK image
+# Provider vddkInitImage is set separately from VDDKURL (VDDK_IMAGE_8 or NFC_IMAGE; empty for toehold).
 ApplyTransferStackImages()
 {
   local offload="${StorageOffload:-false}"
@@ -109,7 +133,7 @@ ApplyTransferStackImages()
 
   echo "------------------------------------------------------------------------------------"
   echo "Transfer stack: mode=${mode}"
-  echo "  provider vddkInitImage (transfer): ${VDDKURL}"
+  echo "  provider vddkInitImage (transfer): ${VDDKURL:-<empty>}"
   echo "  StorageOffload: ${offload}"
   echo "------------------------------------------------------------------------------------"
 
@@ -117,13 +141,32 @@ ApplyTransferStackImages()
     echo "ERROR: StorageOffload=true is not supported with method=nfc (use method=vddk for offload)" >&2
     exit 1
   fi
+  if [[ "$offload" == "true" && "$method" == "toehold" ]]; then
+    echo "ERROR: StorageOffload=true is not supported with method=toehold (use method=vddk for offload)" >&2
+    exit 1
+  fi
 
   local controller_img virt_v2v_img virt_v2v_xfs_img deep_img deep_xfs_img vddk_img
   local patch_json
 
   case "$method" in
-    vddk)
-      # Stock MTV images — used for plain VDDK and for VDDK+offload
+    vddk|toehold)
+      # VDDK / VDDK+offload / Toehold: leave Belay NFC stack and restore stock MTV images.
+      # Valid VDDK cycles need a pullable virt-v2v-rhel10 that supports --no-fstrim (controller
+      # passes that flag). Do not substitute rhel9 — that fails guest conversion.
+      #
+      # 1) Drop NFC Belay overrides (and any prior pins) so we start from a clean CR.
+      # 2) Re-apply stock images from forklift-operator RELATED env (same as a fresh VDDK install).
+      echo "Clearing ForkliftController image overrides (remove NFC Belay leftovers)..."
+      oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=json -p='[
+        {"op":"remove","path":"/spec/controller_image_fqin"},
+        {"op":"remove","path":"/spec/virt_v2v_image_fqin"},
+        {"op":"remove","path":"/spec/virt_v2v_image_xfs_fqin"},
+        {"op":"remove","path":"/spec/deep_inspection_image_fqin"},
+        {"op":"remove","path":"/spec/deep_inspection_image_xfs_fqin"},
+        {"op":"remove","path":"/spec/vddk_image"}
+      ]' 2>/dev/null || echo "  (some image fields already unset — ok)"
+
       controller_img="$(_forklift_operator_image CONTROLLER_IMAGE)"
       virt_v2v_img="$(_forklift_operator_image VIRT_V2V_IMAGE)"
       virt_v2v_xfs_img="$(_forklift_operator_image VIRT_V2V_IMAGE_XFS)"
@@ -135,7 +178,30 @@ ApplyTransferStackImages()
         exit 1
       fi
 
-      echo "Applying stock MTV ForkliftController images (clearing any NFC Belay leftovers)..."
+      # iib-5-0-1-2 ships mtv-virt-v2v-rhel10@sha256:6083469c… which is not pullable here
+      # (manifest unknown / btrfs-tenant unauthorized). Valid VDDK runs on this lab used the
+      # mtv-candidate rhel10 image (supports --no-fstrim). Optional STOCK_* env overrides
+      # let us pin that known-good stock set without inventing a rhel9 substitute.
+      if [[ -n "${STOCK_CONTROLLER_IMAGE:-}" ]]; then controller_img="$STOCK_CONTROLLER_IMAGE"; fi
+      if [[ -n "${STOCK_VIRT_V2V_IMAGE:-}" ]]; then virt_v2v_img="$STOCK_VIRT_V2V_IMAGE"; fi
+      if [[ -n "${STOCK_VIRT_V2V_IMAGE_XFS:-}" ]]; then virt_v2v_xfs_img="$STOCK_VIRT_V2V_IMAGE_XFS"; fi
+      if [[ -n "${STOCK_DEEP_INSPECTION_IMAGE:-}" ]]; then deep_img="$STOCK_DEEP_INSPECTION_IMAGE"; fi
+      if [[ -n "${STOCK_DEEP_INSPECTION_IMAGE_XFS:-}" ]]; then deep_xfs_img="$STOCK_DEEP_INSPECTION_IMAGE_XFS"; fi
+
+      # iib-5-0-1-2 RELATED virt-v2v-rhel10@6083469c is unpublished here. Restore the same
+      # mtv-candidate stock set used by last valid VDDK cycles on this lab (rhel10 + --no-fstrim).
+      if [[ "$virt_v2v_img" == *sha256:6083469c8af13cbeacb4dec3a34535ad6bd4d82b89c04f04dcb264974c06bb61* && -z "${STOCK_VIRT_V2V_IMAGE:-}" ]]; then
+        echo "WARN: forklift-operator VIRT_V2V_IMAGE is unpullable on this cluster:"
+        echo "  $virt_v2v_img"
+        echo "Restoring stock images from last valid VDDK run (mtv-candidate rhel10, supports --no-fstrim)."
+        controller_img="${STOCK_CONTROLLER_IMAGE:-registry.redhat.io/mtv-candidate/mtv-controller-rhel9@sha256:a7d03876c3cda77dd7ada5278d3e59224c57eb0f68b7f470848965c0f4174118}"
+        virt_v2v_img="${STOCK_VIRT_V2V_IMAGE:-registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel10@sha256:5ee87b3a958268a30578ff50ef763cf18aa6d48c00bc892dab4c85972ff29cb7}"
+        virt_v2v_xfs_img="${STOCK_VIRT_V2V_IMAGE_XFS:-registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel9@sha256:cabd2b27bb86ff9dcc70b8b97ac4ace1b10d3dc5c40dff6d54fb98ca6d7d8233}"
+        deep_img="${STOCK_DEEP_INSPECTION_IMAGE:-registry.redhat.io/mtv-candidate/mtv-deep-inspection-rhel10@sha256:616707c96bde12ae9642437c4d64611ef8b3436674038b7394377b3dced503cf}"
+        deep_xfs_img="${STOCK_DEEP_INSPECTION_IMAGE_XFS:-registry.redhat.io/mtv-candidate/mtv-deep-inspection-rhel9@sha256:9421f7cb5a508cdb800144126486460d5dc8b9bca2e0850593458e5363ec4574}"
+      fi
+
+      echo "Applying stock MTV ForkliftController images..."
       echo "  controller:     $controller_img"
       echo "  virt_v2v:       $virt_v2v_img"
       echo "  virt_v2v_xfs:   $virt_v2v_xfs_img"
@@ -155,14 +221,23 @@ print(json.dumps({"spec": {
 PY
 )
       oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge -p "$patch_json"
-      # Belay NFC left vddk_image=go-nfc; remove so provider vddkInitImage is the source of truth
-      oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=json \
-        -p='[{"op":"remove","path":"/spec/vddk_image"}]' 2>/dev/null \
-        || echo "vddk_image not set on ForkliftController (ok)"
-      # Controller pods read VDDK_IMAGE from this ConfigMap (envFrom) — must clear NFC leftover
-      echo "Setting forklift-controller-config VDDK_IMAGE -> ${VDDKURL}"
-      oc patch configmap forklift-controller-config -n "$SourceMTVns" --type=merge \
-        -p "{\"data\":{\"VDDK_IMAGE\":\"${VDDKURL}\"}}"
+
+      if [[ "$method" == "toehold" ]]; then
+        echo "Enabling ForkliftController feature_copy_appliance (Toehold)..."
+        oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
+          -p '{"spec":{"feature_copy_appliance":"true"}}'
+        echo "Clearing forklift-controller-config VDDK_IMAGE (Toehold needs no transfer image)"
+        oc patch configmap forklift-controller-config -n "$SourceMTVns" --type=merge \
+          -p '{"data":{"VDDK_IMAGE":""}}'
+      else
+        echo "Disabling ForkliftController feature_copy_appliance (VDDK path)..."
+        oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
+          -p '{"spec":{"feature_copy_appliance":"false"}}' 2>/dev/null || true
+        # Controller pods read VDDK_IMAGE from this ConfigMap (envFrom) — must clear NFC leftover
+        echo "Setting forklift-controller-config VDDK_IMAGE -> ${VDDKURL}"
+        oc patch configmap forklift-controller-config -n "$SourceMTVns" --type=merge \
+          -p "{\"data\":{\"VDDK_IMAGE\":\"${VDDKURL}\"}}"
+      fi
       ;;
     nfc)
       # Belay NFC Forklift builds (override via NFC_* env if needed)
@@ -198,6 +273,9 @@ print(json.dumps({"spec": {
 PY
 )
       oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge -p "$patch_json"
+      echo "Disabling ForkliftController feature_copy_appliance (NFC path)..."
+      oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
+        -p '{"spec":{"feature_copy_appliance":"false"}}' 2>/dev/null || true
       echo "Setting forklift-controller-config VDDK_IMAGE -> ${NFC_CONTROLLER_VDDK_IMAGE}"
       oc patch configmap forklift-controller-config -n "$SourceMTVns" --type=merge \
         -p "{\"data\":{\"VDDK_IMAGE\":\"${NFC_CONTROLLER_VDDK_IMAGE}\"}}"
@@ -212,11 +290,12 @@ PY
   # NFC→VDDK: Belay leftovers (or a late reconcile) can rewrite CM back to go-nfc after
   # the first patch; envFrom is fixed at pod start, so we must re-patch + re-roll until
   # both CM and running controller podenv match before SetupProvider continues.
+  # Toehold: empty string (no transfer image).
   local cm_vddk="${VDDKURL}"
   [[ "$method" == "nfc" ]] && cm_vddk="${NFC_CONTROLLER_VDDK_IMAGE:-$VDDKURL}"
+  [[ "$method" == "toehold" ]] && cm_vddk=""
   EnsureControllerVddkImage "$cm_vddk" || exit 1
 }
-
 # Patch forklift-controller-config VDDK_IMAGE and verify every Running controller pod
 # has the same value via printenv. Re-roll as needed (max ~2 minutes).
 EnsureControllerVddkImage()
@@ -272,6 +351,172 @@ EnsureControllerVddkImage()
   return 1
 }
 
+# Resolve datastore + network names from the first inventory VM matching VMsPrefix.
+# Used so Toehold CopyApplianceTemplate follows FC vs iSCSI source placement.
+ResolveCopyAppliancePlacementFromSourceVM()
+{
+  local prefix raw_vms vm_json ds_id net_id ds_name net_name
+  prefix="${VMsPrefix%%|*}"
+  prefix="${prefix%%[[:space:]]*}"
+  if [[ -z "$prefix" ]]; then
+    echo "ERROR: VMsPrefix is empty; cannot resolve CopyAppliance datastore/network" >&2
+    return 1
+  fi
+  if [[ -z "${TOKEN:-}" || -z "${ForkliftInventoryHost:-}" || -z "${ClusterID:-}" ]]; then
+    echo "ERROR: inventory TOKEN/ForkliftInventoryHost/ClusterID required before ResolveCopyAppliancePlacementFromSourceVM" >&2
+    return 1
+  fi
+
+  echo "Resolving CopyAppliance placement from source VMsPrefix='${prefix}' ..."
+  raw_vms=$(curl -sk -H "Authorization: Bearer $TOKEN" \
+    "https://${ForkliftInventoryHost}/providers/vsphere/${ClusterID}/vms" 2>/dev/null || true)
+  vm_json=$(printf '%s' "$raw_vms" | jq -c --arg p "$prefix" '
+    [.[] | select((.name // "") | startswith($p))] | .[0] // empty
+  ')
+  if [[ -z "$vm_json" || "$vm_json" == "null" ]]; then
+    echo "ERROR: no inventory VM found with prefix '${prefix}'" >&2
+    return 1
+  fi
+
+  ds_id=$(printf '%s' "$vm_json" | jq -r '.disks[0].datastore.id // empty')
+  net_id=$(printf '%s' "$vm_json" | jq -r '.networks[0].id // empty')
+  echo "  source VM: $(printf '%s' "$vm_json" | jq -r '.name')"
+
+  if [[ -z "${CopyApplianceDatastore:-}" ]]; then
+    if [[ -z "$ds_id" ]]; then
+      echo "ERROR: source VM has no disk datastore id" >&2
+      return 1
+    fi
+    ds_name=$(curl -sk -H "Authorization: Bearer $TOKEN" \
+      "https://${ForkliftInventoryHost}/providers/vsphere/${ClusterID}/datastores/${ds_id}" \
+      2>/dev/null | jq -r '.name // empty')
+    if [[ -z "$ds_name" ]]; then
+      echo "ERROR: could not resolve datastore name for ${ds_id}" >&2
+      return 1
+    fi
+    CopyApplianceDatastore="$ds_name"
+    echo "  datastore from source: ${CopyApplianceDatastore} (${ds_id})"
+  else
+    echo "  datastore override: ${CopyApplianceDatastore}"
+  fi
+
+  if [[ -z "${CopyApplianceNetwork:-}" ]]; then
+    if [[ -z "$net_id" ]]; then
+      echo "ERROR: source VM has no network id" >&2
+      return 1
+    fi
+    net_name=$(curl -sk -H "Authorization: Bearer $TOKEN" \
+      "https://${ForkliftInventoryHost}/providers/vsphere/${ClusterID}/networks/${net_id}" \
+      2>/dev/null | jq -r '.name // empty')
+    if [[ -z "$net_name" ]]; then
+      echo "ERROR: could not resolve network name for ${net_id}" >&2
+      return 1
+    fi
+    CopyApplianceNetwork="$net_name"
+    echo "  network from source: ${CopyApplianceNetwork} (${net_id})"
+  else
+    echo "  network override: ${CopyApplianceNetwork}"
+  fi
+}
+
+# Ensure a CopyApplianceTemplate exists for the vSphere provider (Toehold prerequisite).
+# MTV plans stay CopyApplianceTemplateNotReady until this CR is Ready.
+# Datastore/network default from the scenario source VM (FC or iSCSI); override via env if set.
+EnsureCopyApplianceTemplate()
+{
+  : "${CopyApplianceFolder:=/Perf/vm/Perf_ToeHold}"
+  : "${CopyApplianceBaseDiskImage:=registry.redhat.io/rhel9/rhel-guest-image:9.5}"
+  : "${CopyApplianceBuilderImage:=}"
+  # MTV looks up the template by this exact name: <provider>-copy-appliance-template
+  local catpl_name="${provider_name}-copy-appliance-template"
+  local builder_line=""
+  : "${CopyApplianceTemplateName:=${catpl_name}}"
+
+  ResolveCopyAppliancePlacementFromSourceVM || return 1
+
+  if [[ -z "${CopyApplianceDatastore:-}" || -z "${CopyApplianceNetwork:-}" ]]; then
+    echo "ERROR: CopyApplianceDatastore/Network unresolved" >&2
+    return 1
+  fi
+
+  if [[ -z "${CopyApplianceBuilderImage}" ]]; then
+    CopyApplianceBuilderImage="$(_forklift_operator_image COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE)"
+  fi
+  if [[ -n "${CopyApplianceBuilderImage}" ]]; then
+    builder_line="  builderImage: ${CopyApplianceBuilderImage}"
+  fi
+
+  echo "------------------------------------------------------------------------------------"
+  echo "Ensuring CopyApplianceTemplate for Toehold:"
+  echo "  name:       ${catpl_name}  (required MTV name)"
+  echo "  provider:   ${provider_name}"
+  echo "  folder:     ${CopyApplianceFolder}"
+  echo "  datastore:  ${CopyApplianceDatastore}"
+  echo "  network:    ${CopyApplianceNetwork}"
+  echo "  template:   ${CopyApplianceTemplateName}"
+  echo "  baseDisk:   ${CopyApplianceBaseDiskImage}"
+  echo "------------------------------------------------------------------------------------"
+
+  # Controller also reads the base-disk image from ForkliftController when empty on the CR path.
+  oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
+    -p "{\"spec\":{\"copy_appliance_template_base_disk_container_image_fqin\":\"${CopyApplianceBaseDiskImage}\"}}" \
+    2>/dev/null || true
+
+  # Provider settings used by MTV's copyApplianceTemplateSync (keep CR in sync).
+  oc patch provider "$provider_name" -n "$SourceMTVns" --type=merge \
+    -p "{\"spec\":{\"settings\":{\"copyApplianceDatastore\":\"${CopyApplianceDatastore}\",\"copyApplianceFolder\":\"${CopyApplianceFolder}\",\"copyApplianceNetwork\":\"${CopyApplianceNetwork}\"}}}"
+
+  # Drop wrongly named leftover from earlier automation (if present).
+  oc delete copyappliancetemplate "copy-appliance-${provider_name}" -n "$SourceMTVns" --ignore-not-found=true 2>/dev/null || true
+
+  cat > "$TempFolder/$YMLsFolder/CreateCopyApplianceTemplate.yaml" << __EOF__
+apiVersion: forklift.konveyor.io/v1beta1
+kind: CopyApplianceTemplate
+metadata:
+  name: ${catpl_name}
+  namespace: ${SourceMTVns}
+spec:
+  provider:
+    apiVersion: forklift.konveyor.io/v1beta1
+    kind: Provider
+    name: ${provider_name}
+    namespace: ${SourceMTVns}
+  folder: ${CopyApplianceFolder}
+  datastore: ${CopyApplianceDatastore}
+  network: ${CopyApplianceNetwork}
+  templateName: ${CopyApplianceTemplateName}
+${builder_line}
+  baseDisk:
+    containerImage: ${CopyApplianceBaseDiskImage}
+  resources:
+    cpu: 2
+    memoryMiB: 4096
+__EOF__
+
+  oc apply -f "$TempFolder/$YMLsFolder/CreateCopyApplianceTemplate.yaml"
+
+  echo "Waiting for CopyApplianceTemplate/${catpl_name} to become Ready..."
+  local attempt phase ready msg
+  for ((attempt=1; attempt<=60; attempt++)); do
+    ready=$(oc get copyappliancetemplate "$catpl_name" -n "$SourceMTVns" \
+      -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+    phase=$(oc get copyappliancetemplate "$catpl_name" -n "$SourceMTVns" \
+      -o jsonpath='{.status.phase}' 2>/dev/null || true)
+    msg=$(oc get copyappliancetemplate "$catpl_name" -n "$SourceMTVns" \
+      -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)
+    echo "  attempt ${attempt}/60 phase=${phase:-?} Ready=${ready:-?} ${msg}"
+    if [[ "$ready" == "True" ]]; then
+      echo "CopyApplianceTemplate/${catpl_name} is Ready"
+      return 0
+    fi
+    sleep 10
+  done
+
+  echo "ERROR: CopyApplianceTemplate/${catpl_name} did not become Ready" >&2
+  oc get copyappliancetemplate "$catpl_name" -n "$SourceMTVns" -o yaml >&2 || true
+  return 1
+}
+
 # Get Network, Datastore and ESXi Host of each VM using GOVC
 # That data will enable accurate mapping of VMs to networks, datastores and ESXi hosts
 CreateNetworkDatastoreHostsLists()
@@ -304,17 +549,16 @@ MaxRetriesCycles=60    # 10min timeout
 # Change due to new configuration with cloud99 LTA
 : ${HostNetwork="Migration"}
 
-# Migration method from tests.yaml (vddk default; nfc uses VDDKURL=${NFC_IMAGE})
+# Migration method from tests.yaml:
+#   vddk    → VDDKURL=${VDDK_IMAGE_8}
+#   nfc     → VDDKURL=${NFC_IMAGE}
+#   toehold → VDDKURL empty (no provider image; feature_copy_appliance fallback)
 : ${method:=vddk}
 case "$method" in
-  vddk|nfc)
-    ;;
-  toehold)
-    echo "ERROR: method=toehold is not supported yet" >&2
-    exit 1
+  vddk|nfc|toehold)
     ;;
   *)
-    echo "ERROR: unsupported method='$method' (expected: vddk|nfc)" >&2
+    echo "ERROR: unsupported method='$method' (expected: vddk|nfc|toehold)" >&2
     exit 1
     ;;
 esac
@@ -322,7 +566,12 @@ esac
 # Trim CR/LF/spaces from Bitwarden values (UI paste often adds a trailing newline)
 VDDKURL="$(printf '%s' "${VDDKURL}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 
-if [[ -z "${VDDKURL}" ]]; then
+# Toehold must not carry a leftover image from a previous scenario / Bitwarden expand.
+if [[ "$method" == "toehold" ]]; then
+  VDDKURL=""
+fi
+
+if [[ -z "${VDDKURL}" && "$method" != "toehold" ]]; then
   echo "ERROR: VDDKURL is empty for method=$method" >&2
   if [[ "$method" == "nfc" ]]; then
     echo "  For NFC set NFC_IMAGE in Bitwarden (tests.yaml uses VDDKURL: \${NFC_IMAGE})" >&2
@@ -335,7 +584,7 @@ fi
 : ${StorageOffload:=false}
 echo "Migration method: ${method}"
 echo "StorageOffload: ${StorageOffload}"
-echo "Provider vddkInitImage: ${VDDKURL}"
+echo "Provider vddkInitImage: ${VDDKURL:-<empty>}"
 echo "HostNetwork (ESXi VMkernel for Host CR): ${HostNetwork}"
 if [[ "$method" == "vddk" && "$StorageOffload" == "true" ]]; then
   echo "Mode: VDDK + storage offload (stock MTV controller/virt-v2v images)"
@@ -343,6 +592,8 @@ elif [[ "$method" == "vddk" ]]; then
   echo "Mode: VDDK transfer (stock MTV controller/virt-v2v images)"
 elif [[ "$method" == "nfc" ]]; then
   echo "Mode: NFC Belay (NFC transfer image + Belay ForkliftController images)"
+elif [[ "$method" == "toehold" ]]; then
+  echo "Mode: Toehold / copy-appliance (no VDDK image; feature_copy_appliance=true)"
 fi
 
 if [[ -z "${esx_os_user}" || -z "${esx_os_pw}" ]]; then
@@ -378,7 +629,14 @@ fi
 
 TOKEN=$(oc whoami -t)
 ForkliftInventoryHost=$(oc get routes -n$SourceMTVns | grep forklift-inventory | awk {'print $2'})
-ClusterID=$(curl -H "Authorization: Bearer $TOKEN" https://$ForkliftInventoryHost/providers/vsphere -k 2>/dev/null | jq -r --arg name "$provider_name" '.[] | select(.name == $name) | .id') 
+ClusterID=$(curl -H "Authorization: Bearer $TOKEN" https://$ForkliftInventoryHost/providers/vsphere -k 2>/dev/null | jq -r --arg name "$provider_name" '.[] | select(.name == $name) | .id')
+
+# Toehold needs a Ready CopyApplianceTemplate before Plans can proceed.
+# Placement (datastore/network) follows the scenario source VM so FC vs iSCSI both work.
+if [[ "$method" == "toehold" ]]; then
+  EnsureCopyApplianceTemplate || exit 1
+fi
+
 TotalHosts=$(curl -H "Authorization: Bearer $TOKEN" https://$ForkliftInventoryHost/providers/vsphere/$ClusterID/hosts/ -k 2>/dev/null | jq '. | length')
 HostsID=$(curl -H "Authorization: Bearer $TOKEN" https://$ForkliftInventoryHost/providers/vsphere/$ClusterID/hosts/ -k 2>/dev/null | jq -r '.[].id')
 
