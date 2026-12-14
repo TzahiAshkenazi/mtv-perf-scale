@@ -903,10 +903,18 @@ do
 
   #####################################################
   ###  Waiting for the Migrations to complete       ###
-  ###  timeout = TestTimeoutInHours * 60 seconds    ###
+  ###  timeout = TestTimeoutInHours (wall clock)    ###
   #####################################################
   TotalRetriesCycles=1
-  MaxRetriesCycles=$((TestTimeoutInHours * 60))   # TestTimeoutInHours * 60 seconds
+  # Poll interval: warm 15s (catch fast PreflightInspection / deep-inspection fails),
+  # otherwise 60s. MaxRetriesCycles must track wall clock, not poll count — otherwise
+  # warm sleep 15s would expire a 24h budget in ~6h (TestTimeoutInHours*60 iterations).
+  if [ "$MigrationType" == "warm" ]; then
+    MigrationPollSleep=15
+  else
+    MigrationPollSleep=60
+  fi
+  MaxRetriesCycles=$((TestTimeoutInHours * 3600 / MigrationPollSleep))
 
   TotalMigrations=$(oc get migrations -n$SourceMTVns | awk '{print $1}' | grep -E "$PlansToGrep" | wc -l)
 
@@ -1007,12 +1015,7 @@ do
     CollectDeepInspectionLogs
 
     TotalRetriesCycles=$((TotalRetriesCycles+1))
-    # Warm PreflightInspection / deep-inspection can fail in under a minute — poll faster
-    if [ "$MigrationType" == "warm" ]; then
-      sleep 15
-    else
-      sleep 60
-    fi
+    sleep "$MigrationPollSleep"
   done
 
   #################################
