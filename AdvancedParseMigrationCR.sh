@@ -210,9 +210,14 @@ CollectLogs()
 
   ### Copy deep-inspection pod logs collected during warm migration (from temp folder)
   if [ -n "$DEEP_INSPECTION_LOGS_TMP" ] && [ -d "$DEEP_INSPECTION_LOGS_TMP" ]; then
-    cp "$DEEP_INSPECTION_LOGS_TMP"/DeepInspection_*.log "${LogsLocation}/" 2>/dev/null
-    cp "$DEEP_INSPECTION_LOGS_TMP"/DeepInspection_*.txt "${LogsLocation}/" 2>/dev/null
-    echo "Copied deep-inspection logs from $DEEP_INSPECTION_LOGS_TMP to ${LogsLocation}/"
+    deep_count=$(find "$DEEP_INSPECTION_LOGS_TMP" -maxdepth 1 -type f \( -name 'DeepInspection_*.log' -o -name 'DeepInspection_*.txt' \) 2>/dev/null | wc -l)
+    if [ "$deep_count" -gt 0 ]; then
+      cp "$DEEP_INSPECTION_LOGS_TMP"/DeepInspection_*.log "${LogsLocation}/" 2>/dev/null
+      cp "$DEEP_INSPECTION_LOGS_TMP"/DeepInspection_*.txt "${LogsLocation}/" 2>/dev/null
+      echo "Copied $deep_count deep-inspection log file(s) from $DEEP_INSPECTION_LOGS_TMP to ${LogsLocation}/"
+    else
+      echo "WARNING: no DeepInspection_*.log/.txt captured in $DEEP_INSPECTION_LOGS_TMP (warm deep-inspection pod may have been missed)"
+    fi
     rm -rf "$DEEP_INSPECTION_LOGS_TMP"
     echo "Cleaned up temp folder: $DEEP_INSPECTION_LOGS_TMP"
   fi

@@ -908,7 +908,65 @@ do
   TotalRetriesCycles=1
   MaxRetriesCycles=$((TestTimeoutInHours * 60))   # TestTimeoutInHours * 60 seconds
 
-  TotalMigrations=$(oc get migrations -n$SourceMTVns | awk '{print $1}' | grep -E "$PlansToGrep" | wc -l) 
+  TotalMigrations=$(oc get migrations -n$SourceMTVns | awk '{print $1}' | grep -E "$PlansToGrep" | wc -l)
+
+  # Snapshot ephemeral logs (importer / populate / deep-inspection). Must also run on
+  # complete/fail/timeout — warm NFC PreflightInspection can fail in <60s and the
+  # deep-inspection pod is GC'd after (needed for MTV-7746).
+  CollectWarmImporterLogs() {
+    [ "$MigrationType" == "warm" ] || return 0
+    for MigrationName in $(oc get migrations -n$SourceMTVns | awk '{print $1}' | grep -E "$PlansToGrep" | sort -V)
+    do
+      TargetNS=$(oc get plan $MigrationName -n$SourceMTVns -o jsonpath='{.spec.targetNamespace}' 2>/dev/null)
+      if [ -n "$TargetNS" ]; then
+        for getpod in $(oc get pods -n$TargetNS 2>/dev/null | grep -E "^importer-" | cut -d " " -f1)
+        do
+          RESTARTS=$(oc get pod $getpod -n$TargetNS -o jsonpath='{.status.containerStatuses[0].restartCount}' 2>/dev/null)
+          echo "=== Log capture at $(date -Iseconds) | Restarts: $RESTARTS ===" >> "$IMPORTER_LOGS_TMP/Importer_${getpod}.log"
+          oc logs $getpod -n$TargetNS >> "$IMPORTER_LOGS_TMP/Importer_${getpod}.log" 2>&1
+        done
+      fi
+    done
+  }
+
+  CollectPopulateLogs() {
+    [ "$StorageOffload" == "true" ] || return 0
+    for MigrationName in $(oc get migrations -n$SourceMTVns | awk '{print $1}' | grep -E "$PlansToGrep" | sort -V)
+    do
+      TargetNS=$(oc get plan $MigrationName -n$SourceMTVns -o jsonpath='{.spec.targetNamespace}' 2>/dev/null)
+      if [ -n "$TargetNS" ]; then
+        for getpod in $(oc get pods -n$TargetNS --no-headers 2>/dev/null | grep populate | awk '{print $1}')
+        do
+          echo "=== Log capture at $(date -Iseconds) ===" >> "$POPULATE_LOGS_TMP/Populate_${getpod}.log"
+          oc logs $getpod -n$TargetNS >> "$POPULATE_LOGS_TMP/Populate_${getpod}.log" 2>&1
+        done
+      fi
+    done
+  }
+
+  CollectDeepInspectionLogs() {
+    [ "$MigrationType" == "warm" ] || return 0
+    [ -n "$DEEP_INSPECTION_LOGS_TMP" ] || return 0
+    mkdir -p "$DEEP_INSPECTION_LOGS_TMP"
+    for MigrationName in $(oc get migrations -n$SourceMTVns | awk '{print $1}' | grep -E "$PlansToGrep" | sort -V)
+    do
+      # Match plan-named pods and any deep-inspection / conversion deep pods in MTV NS
+      for getpod in $(oc get pods -n$SourceMTVns --no-headers 2>/dev/null | awk -v p="$MigrationName" '
+        $1 ~ p || $1 ~ /deep/ { print $1 }
+      ' | sort -u)
+      do
+        containers=$(oc get pod "$getpod" -n$SourceMTVns -o jsonpath='{.spec.containers[*].name}' 2>/dev/null)
+        if echo "$containers" | grep -qw deep-inspection; then
+          echo "=== Log capture at $(date -Iseconds) pod=$getpod ===" >> "$DEEP_INSPECTION_LOGS_TMP/DeepInspection_${getpod}.log"
+          oc logs "$getpod" -n$SourceMTVns -c deep-inspection >> "$DEEP_INSPECTION_LOGS_TMP/DeepInspection_${getpod}.log" 2>&1
+          oc logs "$getpod" -n$SourceMTVns -c deep-inspection --previous >> "$DEEP_INSPECTION_LOGS_TMP/DeepInspection_${getpod}.log" 2>/dev/null || true
+          oc describe pod "$getpod" -n$SourceMTVns > "$DEEP_INSPECTION_LOGS_TMP/DeepInspection_${getpod}.txt" 2>&1
+          echo "Captured deep-inspection logs from pod $getpod"
+        fi
+      done
+    done
+  }
+
   while true
   do
     ListOfMigrations=$(oc get migrations -n$SourceMTVns -ojson)
@@ -929,65 +987,32 @@ do
 
     if [ $((TotalPassedMigrations + TotalFailedMigrations)) -eq $TotalMigrations ] ; then
       echo "Migration completed. Total plans passed:" $TotalPassedMigrations ", Total plans failed:" $TotalFailedMigrations
+      CollectWarmImporterLogs
+      CollectPopulateLogs
+      CollectDeepInspectionLogs
       break
     fi
 
     if [ $TotalRetriesCycles -ge $MaxRetriesCycles ]
     then
       echo "Migrations are 'Running' more than ${TestTimeoutInHours} hours - reached script timeout, collecting logs"
+      CollectWarmImporterLogs
+      CollectPopulateLogs
+      CollectDeepInspectionLogs
       break
     fi
 
-    # Collect importer pod logs during warm migration (they disappear after completion)
-    # Use append (>>) to preserve logs across pod restarts - captures first failure + subsequent restarts
-    if [ "$MigrationType" == "warm" ]; then
-      for MigrationName in $(oc get migrations -n$SourceMTVns | awk '{print $1}' | grep -E "$PlansToGrep" | sort -V)
-      do
-        TargetNS=$(oc get plan $MigrationName -n$SourceMTVns -o jsonpath='{.spec.targetNamespace}' 2>/dev/null)
-        if [ -n "$TargetNS" ]; then
-          for getpod in $(oc get pods -n$TargetNS 2>/dev/null | grep -E "^importer-" | cut -d " " -f1)
-          do
-            RESTARTS=$(oc get pod $getpod -n$TargetNS -o jsonpath='{.status.containerStatuses[0].restartCount}' 2>/dev/null)
-            echo "=== Log capture at $(date -Iseconds) | Restarts: $RESTARTS ===" >> "$IMPORTER_LOGS_TMP/Importer_${getpod}.log"
-            oc logs $getpod -n$TargetNS >> "$IMPORTER_LOGS_TMP/Importer_${getpod}.log" 2>&1
-          done
-        fi
-      done
-    fi
-
-    # Collect populate pod logs during StorageOffload (pod gets GC'd before migration ends)
-    if [ "$StorageOffload" == "true" ]; then
-      for MigrationName in $(oc get migrations -n$SourceMTVns | awk '{print $1}' | grep -E "$PlansToGrep" | sort -V)
-      do
-        TargetNS=$(oc get plan $MigrationName -n$SourceMTVns -o jsonpath='{.spec.targetNamespace}' 2>/dev/null)
-        if [ -n "$TargetNS" ]; then
-          for getpod in $(oc get pods -n$TargetNS --no-headers 2>/dev/null | grep populate | awk '{print $1}')
-          do
-            echo "=== Log capture at $(date -Iseconds) ===" >> "$POPULATE_LOGS_TMP/Populate_${getpod}.log"
-            oc logs $getpod -n$TargetNS >> "$POPULATE_LOGS_TMP/Populate_${getpod}.log" 2>&1
-          done
-        fi
-      done
-    fi
-
-    # Collect deep-inspection pod logs during warm (pod in MTV NS; GC'd after PreflightInspection)
-    if [ "$MigrationType" == "warm" ]; then
-      for MigrationName in $(oc get migrations -n$SourceMTVns | awk '{print $1}' | grep -E "$PlansToGrep" | sort -V)
-      do
-        for getpod in $(oc get pods -n$SourceMTVns --no-headers 2>/dev/null | awk -v p="$MigrationName" '$1 ~ p {print $1}')
-        do
-          # Only pods that have a deep-inspection container
-          if oc get pod "$getpod" -n$SourceMTVns -o jsonpath='{.spec.containers[*].name}' 2>/dev/null | grep -qw deep-inspection; then
-            echo "=== Log capture at $(date -Iseconds) ===" >> "$DEEP_INSPECTION_LOGS_TMP/DeepInspection_${getpod}.log"
-            oc logs "$getpod" -n$SourceMTVns -c deep-inspection >> "$DEEP_INSPECTION_LOGS_TMP/DeepInspection_${getpod}.log" 2>&1
-            oc describe pod "$getpod" -n$SourceMTVns > "$DEEP_INSPECTION_LOGS_TMP/DeepInspection_${getpod}.txt" 2>&1
-          fi
-        done
-      done
-    fi
+    CollectWarmImporterLogs
+    CollectPopulateLogs
+    CollectDeepInspectionLogs
 
     TotalRetriesCycles=$((TotalRetriesCycles+1))
-    sleep 60 
+    # Warm PreflightInspection / deep-inspection can fail in under a minute — poll faster
+    if [ "$MigrationType" == "warm" ]; then
+      sleep 15
+    else
+      sleep 60
+    fi
   done
 
   #################################
