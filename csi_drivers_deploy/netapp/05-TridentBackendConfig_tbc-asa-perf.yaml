@@ -1,0 +1,15 @@
+# cloud15 ASA A70 — edit managementLIF + svm per cloud (svm_<CLOUD>)
+apiVersion: trident.netapp.io/v1
+kind: TridentBackendConfig
+metadata:
+  name: tbc-asa-perf
+  namespace: trident
+spec:
+  version: 1
+  backendName: tbc-asa-perf
+  storageDriverName: ontap-san
+  managementLIF: 10.1.40.98
+  svm: svm_cloud15
+  sanType: iscsi
+  credentials:
+    name: netapp-backend-secret
