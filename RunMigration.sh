@@ -279,10 +279,15 @@ CreatePureSecretForStorageOffload()
 {
   local action="$1"
   local pxd_sc="${PXD_STORAGE_CLASS:-pure-perf-iscsi}"
+  local pure_prefix="${PURE_CLUSTER_PREFIX:-}"
 
   if [ "$action" = "apply" ]; then
     : "${STORAGE_PURE_MGMT_IP:?STORAGE_PURE_MGMT_IP required for Pure offload}"
     : "${STORAGE_PURE_API_TOKEN:?STORAGE_PURE_API_TOKEN required for Pure offload}"
+    if [ -z "${pure_prefix}" ]; then
+      pure_prefix="px_$(oc get storagecluster -n portworx -o jsonpath='{.items[0].status.clusterUid}' | head -c 8)"
+    fi
+    : "${pure_prefix:?PURE_CLUSTER_PREFIX required (or StorageCluster in ns portworx)}"
   fi
 
 oc $action -f - << __EOF__
@@ -298,6 +303,7 @@ data:
   STORAGE_TOKEN: $(echo -n "${STORAGE_PURE_API_TOKEN}" | base64 -w0)
   STORAGE_SKIP_SSL_VERIFICATION: dHJ1ZQ==
   PXD_STORAGE_CLASS: $(echo -n "${pxd_sc}" | base64 -w0)
+  PURE_CLUSTER_PREFIX: $(echo -n "${pure_prefix}" | base64 -w0)
 __EOF__
 }
 
