@@ -272,6 +272,35 @@ data:
 __EOF__
 }
 
+# Create Pure FlashArray Secret for Storage Offload (Portworx PX-CSI / pure-perf-iscsi).
+# Requires BWS: STORAGE_PURE_MGMT_IP + STORAGE_PURE_API_TOKEN
+# Optional: STORAGE_PURE_USER / STORAGE_PURE_PW, PXD_STORAGE_CLASS (default pure-perf-iscsi)
+CreatePureSecretForStorageOffload()
+{
+  local action="$1"
+  local pxd_sc="${PXD_STORAGE_CLASS:-pure-perf-iscsi}"
+
+  if [ "$action" = "apply" ]; then
+    : "${STORAGE_PURE_MGMT_IP:?STORAGE_PURE_MGMT_IP required for Pure offload}"
+    : "${STORAGE_PURE_API_TOKEN:?STORAGE_PURE_API_TOKEN required for Pure offload}"
+  fi
+
+oc $action -f - << __EOF__
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: pure
+  namespace: ${SourceMTVns}
+type: Opaque
+data:
+  STORAGE_HOSTNAME: $(echo -n "${STORAGE_PURE_MGMT_IP}" | base64 -w0)
+  STORAGE_TOKEN: $(echo -n "${STORAGE_PURE_API_TOKEN}" | base64 -w0)
+  STORAGE_SKIP_SSL_VERIFICATION: dHJ1ZQ==
+  PXD_STORAGE_CLASS: $(echo -n "${pxd_sc}" | base64 -w0)
+__EOF__
+}
+
 CheckPlanStatus()
 {
   echo $(oc get plan $PlanMigrationName -n$SourceMTVns -o jsonpath="{.status.conditions[$1].type}")
@@ -616,6 +645,10 @@ if [ "$StorageOffload" == "true" ] ; then
       STORAGE_VENDOR="flashsystem"
       SECRET_NAME="ibm-backend-secret"
       CreateIBMSecretForStorageOffload apply
+  elif [ "$TargetStorageClass" == "pure-perf-iscsi" ]; then
+      STORAGE_VENDOR="pureFlashArray"
+      SECRET_NAME="pure"
+      CreatePureSecretForStorageOffload apply
   else
       # Default to NetApp/ontap
       STORAGE_VENDOR="ontap"
@@ -629,6 +662,7 @@ else
   RemoveMaxPopulatorInflight
   CreateMTVSecretForStorageOffload delete
   CreateIBMSecretForStorageOffload delete
+  CreatePureSecretForStorageOffload delete
 fi
 
 #### Setting Max Concurrent Reconciles ####
