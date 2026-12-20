@@ -29,42 +29,32 @@ oc get sc pure-perf-iscsi
 
 ---
 
-## cloud15 values (verified from BWS)
+## Per-cluster values (from BWS — never commit)
 
-| Item | Value |
-|------|--------|
-| Mgmt FQDN | `mgmt-pure-x70r5.rdu2.scalelab.redhat.com` (`STORAGE_PURE_MGMT_IP`) |
-| Mgmt IP | `10.1.41.80` (resolves; TCP 443 + 22 open) |
-| User | `pureuser` (`STORAGE_PURE_USER`) |
-| Password | BWS `STORAGE_PURE_PW` (set — never commit) |
-| API token | BWS `STORAGE_PURE_API_TOKEN` (FA user `mtv-offload-perf`) |
-| SVM | N/A (Pure has no SVM) |
-| SC | `pure-perf-iscsi` |
+| Item | Env / field |
+|------|-------------|
+| Mgmt host/FQDN | `STORAGE_PURE_MGMT_IP` → CSI `MgmtEndPoint` / MTV `STORAGE_HOSTNAME` |
+| API token | `STORAGE_PURE_API_TOKEN` |
+| Optional user / password | `STORAGE_PURE_USER` / `STORAGE_PURE_PW` (emitted into MTV secret when both set) |
+| SC | `pure-perf-iscsi` (override with `PXD_STORAGE_CLASS`) |
 | MTV secret | `pure` in `openshift-mtv` |
 | StorageVendorProduct | `pureFlashArray` |
 
 **MgmtEndPoint / STORAGE_HOSTNAME = host or FQDN only — do not include `https://`** (Portworx and the script strip/add scheme as needed).
 
-Same pattern as IBM (`10.1.41.183` / `superuser`) and ASA (`10.1.40.98` / `admin` / `svm_cloud15`).
+Same pattern as IBM (`STORAGE_IBM_*`) and ASA (`STORAGE_NETAPP_ASA_*` + `ONTAP_SVM`).
 
 ---
 
 ## IMPORTANT — NICs / `PURE_ISCSI_ALLOWED_IFACES` (unlike IBM & NetApp)
 
-| Field in `04` | cloud15 | Notes |
-|---------------|---------|--------|
-| `dataInterface` | `ens2f1np1.515` | Primary Pure storage NIC (worker VLAN); already set in `04` |
-| `mgmtInterface` | `br-ex` | Leave as-is |
-| `PURE_ISCSI_ALLOWED_IFACES` | **omitted** | Optional multipath pin. If set, names must exist in `iscsiadm -m iface`. Workers only have `default` → **CrashLoop**. Leave out unless you add iface MachineConfig. |
+| Field in `04` | Notes |
+|---------------|--------|
+| `dataInterface` | Worker NIC used for Pure iSCSI — set per lab before apply |
+| `mgmtInterface` | Usually `br-ex`; leave unless your lab differs |
+| `PURE_ISCSI_ALLOWED_IFACES` | **omitted** by default. If set, names must exist in `iscsiadm -m iface`. Workers that only have `default` → **CrashLoop**. Leave out unless you add iface MachineConfig. |
 
-Worker VLANs (NMState — already present; **not** on the Pure array):
-
-| Interface | VLAN | Subnet |
-|-----------|------|--------|
-| `ens2f1np1.515` | 515 | `172.20.115.0/24` |
-| `ens2f0np0.615` | 615 | `172.21.115.0/24` |
-
-Other clouds: edit `dataInterface` in `04` to that cloud’s Pure VLAN (`5NN`). Do not stack all clouds into one StorageCluster.
+Edit `dataInterface` in `04` for each lab. Do not stack unrelated NIC layouts into one StorageCluster.
 
 ---
 
@@ -77,7 +67,7 @@ Other clouds: edit `dataInterface` in `04` to that cloud’s Pure VLAN (`5NN`). 
 | 02 | `02-subscription_portworx-operator.yaml` | yes |
 | 03 | `03-px-pure-secret.yaml` | **NO** — placeholder; use script |
 | — | `create-pure-secrets.sh` | **yes** via `bws run` (CSI always; MTV when prefix available) |
-| 04 | `04-StorageCluster_px-csi.yaml` | yes — after CSI secret; edit `dataInterface` per cloud |
+| 04 | `04-StorageCluster_px-csi.yaml` | yes — after CSI secret; edit `dataInterface` per lab |
 | 05 | `05-storageclass_pure-perf-iscsi.yaml` | yes — `copy-offload: "true"` |
 
 ---
@@ -98,7 +88,7 @@ oc get csv -n portworx -w          # Succeeded
 chmod +x create-pure-secrets.sh
 bws run -- ./create-pure-secrets.sh
 
-# C) StorageCluster + SC (edit dataInterface in 04 for non-cloud15)
+# C) StorageCluster + SC (edit dataInterface in 04 first)
 oc apply -f 04-StorageCluster_px-csi.yaml
 oc get storagecluster -n portworx -w   # wait Ready + clusterUid
 oc get pods -n portworx -w             # PX-CSI pods Running
@@ -143,7 +133,7 @@ Then run TC `1vm-pure-1tb-offload-cold-tc13-0` (StorageMap → SC `pure-perf-isc
 
 ## MTV StorageMap offload (checklist)
 
-- Destination SC: `pure-perf-iscsi`
+- Destination SC: `pure-perf-iscsi` (or your `PXD_STORAGE_CLASS` override — must match `TargetStorageClass`)
 - Offload plugin: vSphere XCOPY
 - Storage secret: `pure` (`openshift-mtv`)
 - Storage product: **Pure Storage FlashArray** / `pureFlashArray`
@@ -161,7 +151,7 @@ PURE_CLUSTER_PREFIX="px_$(oc get storagecluster -n portworx -o jsonpath='{.items
 ## Lessons / notes
 
 1. **`oc apply -f 03`** with placeholders → PX-CSI cannot talk to the array.
-2. BWS: mgmt + user/pw + **`STORAGE_PURE_API_TOKEN`** (FA user `mtv-offload-perf`). Export the token if missing from BWS before `bws run`.
+2. BWS: mgmt host + **`STORAGE_PURE_API_TOKEN`**. Optional user/pw when your lab uses them. Export values if missing from BWS before `bws run`.
 3. **New cluster:** run the secrets script **twice** — once before `04` (CSI), once after StorageCluster Ready (MTV + prefix).
 4. Worker **iSCSI + multipath** must already work (same lab prep as IBM/NetApp).
 5. Do not install Portworx into `openshift-operators` — keep ns `portworx`.

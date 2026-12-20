@@ -15,8 +15,8 @@ spec:
   image: portworx/px-pure-csi-driver:25.8.0
   imagePullPolicy: Always
   network:
-    # cloud15 Pure VLANs 515/615 (172.20/172.21)
-    dataInterface: ens2f1np1.515
+    # Set dataInterface to the worker NIC used for Pure iSCSI (lab-specific).
+    dataInterface: REPLACE_WITH_PURE_DATA_INTERFACE
     mgmtInterface: br-ex
   secretsProvider: k8s
   startPort: 17001
@@ -32,7 +32,7 @@ spec:
   env:
   - name: PURE_FLASHARRAY_SAN_TYPE
     value: "ISCSI"
-  # PURE_ISCSI_ALLOWED_IFACES omitted for now: requires iscsiadm named ifaces
-  # (workers only have "default"). Add later for multipath after iface MachineConfig:
+  # PURE_ISCSI_ALLOWED_IFACES omitted by default: requires iscsiadm named ifaces
+  # (workers often only have "default"). Add later for multipath after iface MachineConfig:
   # - name: PURE_ISCSI_ALLOWED_IFACES
-  #   value: "ens2f1np1.515,ens2f0np0.615"
+  #   value: "REPLACE_WITH_IFACE_A,REPLACE_WITH_IFACE_B"

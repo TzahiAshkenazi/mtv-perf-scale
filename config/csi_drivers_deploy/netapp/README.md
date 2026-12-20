@@ -13,11 +13,12 @@ Folder: `config/csi_drivers_deploy/netapp/`
 | **New cluster** — no Trident yet | **Full install** (A → B → C below) |
 | **Trident already running** — fix ASA secrets / TBC / offload | **Short fix** (only this) |
 
-### Short fix (Trident already installed — cloud15 now)
+### Short fix (Trident already installed)
 
 ```bash
 cd config/csi_drivers_deploy/netapp
 
+# Edit 05 managementLIF + svm first, then:
 bws run -- ./create-asa-secrets.sh
 oc apply -f 05-TridentBackendConfig_tbc-asa-perf.yaml
 oc get tbc -n trident -o wide    # must be Bound / Success
@@ -29,16 +30,17 @@ Skip `00`–`03` and `06` if pods + SC already exist.
 
 ---
 
-## cloud15 values (working)
+## Per-cluster values (from BWS — never commit)
 
-| Item | Value |
-|------|--------|
-| System Manager (HTTPS only) | `10.1.40.88` — SSH often fails here |
-| Trident / MTV mgmt IP | `10.1.40.98` (`STORAGE_NETAPP_ASA_MGMT_IP`) |
-| SVM | `svm_cloud15` |
+| Item | Env / field |
+|------|-------------|
+| Trident / MTV mgmt IP | `STORAGE_NETAPP_ASA_MGMT_IP` → TBC `managementLIF` / MTV `STORAGE_HOSTNAME` |
+| User / password | `STORAGE_NETAPP_ASA_USER` / `STORAGE_NETAPP_ASA_PW` |
+| SVM | `ONTAP_SVM` — must match TBC `spec.svm` |
 | TBC | `tbc-asa-perf` |
 | SC | `netapp-asa-perf-iscsi` |
-| BWS | `STORAGE_NETAPP_ASA_MGMT_IP` / `_USER` / `_PW` |
+
+Do not leave an old AFF backend or MTV `ontap` secret pointed at a different array while the SC is ASA.
 
 ---
 
@@ -52,7 +54,7 @@ Skip `00`–`03` and `06` if pods + SC already exist.
 | 03 | `03-TridentOrchestrator.yaml` | yes |
 | 04 | `04-netapp-backend-secret.yaml` | **NO** — placeholder only; use script |
 | — | `create-asa-secrets.sh` | **yes** via `bws run` (CSI + MTV secrets) |
-| 05 | `05-TridentBackendConfig_tbc-asa-perf.yaml` | yes — after secrets |
+| 05 | `05-TridentBackendConfig_tbc-asa-perf.yaml` | yes — after secrets; edit LIF + svm |
 | 06 | `06-storageclass_netapp-asa-perf-iscsi.yaml` | yes |
 
 ---
@@ -74,7 +76,7 @@ oc get pods -n trident            # controller + nodes Running
 chmod +x create-asa-secrets.sh
 bws run -- ./create-asa-secrets.sh
 
-# C) Backend + SC
+# C) Backend + SC (edit managementLIF + svm in 05 first)
 oc apply -f 05-TridentBackendConfig_tbc-asa-perf.yaml
 oc apply -f 06-storageclass_netapp-asa-perf-iscsi.yaml
 
@@ -91,7 +93,6 @@ oc get tbc -n trident -o wide
 
 oc get secret ontap -n openshift-mtv -o go-template='{{range $k,$v := .data}}{{$k}}={{len $v}}{{"\n"}}{{end}}'
 # STORAGE_HOSTNAME / USER / PASSWORD / ONTAP_SVM all non-zero
-# (HOSTNAME len ~16 for 10.1.40.98)
 ```
 
 Then run TC `1vm-asa-1tb-offload-cold-tc12-0`.
@@ -101,18 +102,18 @@ Then run TC `1vm-asa-1tb-offload-cold-tc12-0`.
 ## Lessons learned (why offload failed)
 
 1. **`oc apply -f 04`** with `REPLACE_WITH_…` → TBC **401** → PVCs Pending → populate `FailedScheduling` / unbound PVC.
-2. **MTV `ontap` secret** still on old AFF (`10.1.41.137` / `iscsi1`) while SC is ASA → offload talks to wrong array. Must be `10.1.40.98` + `svm_cloud15`.
+2. **MTV `ontap` secret** still pointed at a previous AFF array while SC is ASA → offload talks to the wrong array. Keep LIF + SVM aligned with the ASA TBC.
 3. **`bws run -- oc create … --dry-run -o json | oc apply`** breaks when password has special chars (`yaml: mapping values…`). Use **`create-asa-secrets.sh`** (direct `oc create`, no JSON pipe).
 4. Trident Subscription must stay in ns **`trident`**, not `openshift-operators` (CSV flood).
 
 ---
 
-## Other clouds
+## Other labs
 
 Edit before apply:
-- `05`: `managementLIF` + `svm: svm_<CLOUD>`
-- `create-asa-secrets.sh`: `ONTAP_SVM=svm_<CLOUD>` (or `export ONTAP_SVM=…` before `bws run`)
+- `05`: `managementLIF` + `svm`
+- `create-asa-secrets.sh`: require `ONTAP_SVM` (or `export ONTAP_SVM=…` before `bws run`)
 
 ```bash
-ONTAP_SVM=svm_cloudXX bws run -- ./create-asa-secrets.sh
+ONTAP_SVM=svm_<lab> bws run -- ./create-asa-secrets.sh
 ```

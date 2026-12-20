@@ -5,11 +5,10 @@
 #
 # Requires BWS (or exported) env:
 #   STORAGE_PURE_MGMT_IP     # host/FQDN only — no https:// (Portworx adds it)
-#                            # cloud15: mgmt-pure-x70r5.rdu2.scalelab.redhat.com
 #   STORAGE_PURE_API_TOKEN   # FlashArray API token (BWS)
 #
 # Optional (also stuffed into MTV secret when set):
-#   STORAGE_PURE_USER / STORAGE_PURE_PW   # cloud15: pureuser / (BWS)
+#   STORAGE_PURE_USER / STORAGE_PURE_PW
 #
 # Optional MTV Portworx post-hook fields:
 #   PURE_CLUSTER_PREFIX   # e.g. px_<first8 of StorageCluster UID>

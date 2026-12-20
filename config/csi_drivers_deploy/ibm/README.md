@@ -2,7 +2,7 @@
 
 Manual **GitHub YAML** install (not OperatorHub). On several OCP EC builds the community package `ibm-block-csi-operator-community` is missing / wrong for storage-offload, so we install + bump the operator from IBM GitHub and pin the driver CR.
 
-Live cloud15 (do not touch unless upgrading): operator + driver **`1.14.0`**.
+Pinned kit version: operator + driver **`1.14.0`** (bump `02` + `04` together when upgrading).
 
 Automation SC for IBM offload TCs (9.x): **`ibm-perf-iscsi`**.
 
@@ -27,14 +27,14 @@ sed -i 's/namespace: default$/namespace: ibm-block-csi/' 02-ibm-block-csi-operat
 
 ---
 
-## Per-cluster values (edit before apply)
+## Per-cluster values (edit before apply — never commit real endpoints)
 
-| Variable | Where | Example (cloud15) | Source |
-|----------|--------|---------------------|--------|
-| IBM mgmt IP | CSI secret `management_address` | `10.1.41.183` | BWS `STORAGE_IBM_MGMT_IP` |
-| user / password | CSI secret | — | BWS `STORAGE_IBM_USER` / `STORAGE_IBM_PW` |
-| `pool` | SC params | `Pool0` | FlashSystem pool name (change if different) |
-| Driver/operator version | `02` + `04` | `1.14.0` | Keep in sync |
+| Variable | Where | Source |
+|----------|--------|--------|
+| IBM mgmt IP | CSI secret `management_address` | BWS `STORAGE_IBM_MGMT_IP` |
+| user / password | CSI secret | BWS `STORAGE_IBM_USER` / `STORAGE_IBM_PW` |
+| `pool` | SC params | FlashSystem pool name (change if different) |
+| Driver/operator version | `02` + `04` | Keep in sync (`1.14.0` in this kit) |
 
 SC name stay **`ibm-perf-iscsi`** for mtv-perf-scale.
 
@@ -45,7 +45,7 @@ SC name stay **`ibm-perf-iscsi`** for mtv-perf-scale.
 | # | File | What |
 |---|------|------|
 | 00 | `00-namespace.yaml` | ns `ibm-block-csi` |
-| 01 | `01-operatorgroup.yaml` | OwnNamespace OG `ibm-block-csi-vs4tq` (matches live) |
+| 01 | `01-operatorgroup.yaml` | OwnNamespace OG `ibm-block-csi-vs4tq` |
 | 02 | `02-ibm-block-csi-operator.yaml` | **Manual** operator + CRDs from GitHub (**1.14.0**, ns rewritten) |
 | 03 | `03-ibm-backend-secret.yaml` | CSI secret **template** — use BWS for real values |
 | 04 | `04-IBMBlockCSI.yaml` | Driver CR — controller/node tags **1.14.0** |
@@ -99,12 +99,11 @@ CSI secret stays in `ibm-block-csi`; MTV secret is different.
 
 ---
 
-## cloud15 reference (already installed — leave running)
+## Reference (kit defaults — no lab endpoints)
 
 | Item | Value |
 |------|--------|
 | Namespace | `ibm-block-csi` |
 | Operator image | `quay.io/ibmcsiblock/ibm-block-csi-operator:1.14.0` |
 | Driver tags | controller/node `1.14.0` |
-| Mgmt (CSI) | `10.1.41.183` |
 | SC | `ibm-perf-iscsi` |

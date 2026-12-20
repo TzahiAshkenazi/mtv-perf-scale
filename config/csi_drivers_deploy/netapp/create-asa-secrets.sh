@@ -8,8 +8,8 @@
 #   STORAGE_NETAPP_ASA_USER
 #   STORAGE_NETAPP_ASA_PW
 #
-# Optional:
-#   ONTAP_SVM   (default: svm_cloud15)
+# Required:
+#   ONTAP_SVM   # must match TridentBackendConfig spec.svm
 #
 # IMPORTANT: do NOT use --dry-run -o json | oc apply — passwords with
 # special characters break YAML/JSON parsing.
@@ -19,7 +19,7 @@ set -euo pipefail
 : "${STORAGE_NETAPP_ASA_MGMT_IP:?Set STORAGE_NETAPP_ASA_MGMT_IP (e.g. via bws run)}"
 : "${STORAGE_NETAPP_ASA_USER:?Set STORAGE_NETAPP_ASA_USER}"
 : "${STORAGE_NETAPP_ASA_PW:?Set STORAGE_NETAPP_ASA_PW}"
-ONTAP_SVM="${ONTAP_SVM:-svm_cloud15}"
+: "${ONTAP_SVM:?Set ONTAP_SVM (must match TBC spec.svm)}"
 
 echo "=== Trident CSI secret (ns trident) ==="
 oc delete secret netapp-backend-secret -n trident --ignore-not-found
