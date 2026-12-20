@@ -2,7 +2,7 @@
 
 SC for Pure offload TCs **13.x**: `pure-perf-iscsi`
 
-Folder: `csi_drivers_deploy/pure/`
+Folder: `config/csi_drivers_deploy/pure/`
 
 Pure’s OpenShift CSI path for MTV XCOPY is **Portworx PX-CSI** (provisioner `pxd.portworx.com`, backend `pure_block`) — not the frozen PSO Helm chart.
 
@@ -18,7 +18,7 @@ Pure’s OpenShift CSI path for MTV XCOPY is **Portworx PX-CSI** (provisioner `p
 ### Short fix (operator + StorageCluster already up)
 
 ```bash
-cd csi_drivers_deploy/pure
+cd config/csi_drivers_deploy/pure
 
 # Needs STORAGE_PURE_MGMT_IP + STORAGE_PURE_API_TOKEN in BWS (or exported)
 bws run -- ./create-pure-secrets.sh
@@ -85,7 +85,7 @@ Other clouds: edit `dataInterface` in `04` to that cloud’s Pure VLAN (`5NN`). 
 ## Full install (new cluster)
 
 ```bash
-cd csi_drivers_deploy/pure
+cd config/csi_drivers_deploy/pure
 
 # A) Operator
 oc apply -f 00-namespace.yaml

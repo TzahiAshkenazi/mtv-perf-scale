@@ -56,7 +56,7 @@ SC name stay **`ibm-perf-iscsi`** for mtv-perf-scale.
 ## Steps (copy/paste on any cluster)
 
 ```bash
-cd csi_drivers_deploy/ibm
+cd config/csi_drivers_deploy/ibm
 
 # 1) Namespace + OG + operator (manual)
 oc apply -f 00-namespace.yaml

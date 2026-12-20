@@ -2,7 +2,7 @@
 
 SC for ASA offload TCs **12.x**: `netapp-asa-perf-iscsi`
 
-Folder: `csi_drivers_deploy/netapp/`
+Folder: `config/csi_drivers_deploy/netapp/`
 
 ---
 
@@ -16,7 +16,7 @@ Folder: `csi_drivers_deploy/netapp/`
 ### Short fix (Trident already installed — cloud15 now)
 
 ```bash
-cd csi_drivers_deploy/netapp
+cd config/csi_drivers_deploy/netapp
 
 bws run -- ./create-asa-secrets.sh
 oc apply -f 05-TridentBackendConfig_tbc-asa-perf.yaml
@@ -60,7 +60,7 @@ Skip `00`–`03` and `06` if pods + SC already exist.
 ## Full install (new cluster only)
 
 ```bash
-cd csi_drivers_deploy/netapp
+cd config/csi_drivers_deploy/netapp
 
 # A) Operator + CSI (once per cluster)
 oc apply -f 00-namespace.yaml
