@@ -118,6 +118,19 @@ _forklift_operator_image()
     | awk -F= -v k="$key" '$1 == k { print substr($0, index($0, "=") + 1); exit }'
 }
 
+# Remove ForkliftController image fields one path at a time.
+# A single JSON Patch with multiple "remove" ops is atomic: if any path is already
+# unset (common after stock NFC left only vddk_image), the whole patch fails and
+# leftovers like go-nfc stick — breaking NFC→VDDK switches.
+_forklift_clear_image_fields()
+{
+  local path
+  for path in "$@"; do
+    oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=json \
+      -p="[{\"op\":\"remove\",\"path\":\"${path}\"}]" 2>/dev/null || true
+  done
+}
+
 # Align ForkliftController images with transfer method.
 #   method=vddk (+ optional StorageOffload) → clear overlays; stock from operator CSV (optional STOCK_*)
 #   method=nfc                              → clear overlays; stock from operator + vddk_image=go-nfc
@@ -159,14 +172,13 @@ ApplyTransferStackImages()
       # Optional STOCK_* env (or the known-unpullable digest workaround below) may pin explicitly.
       # Valid VDDK cycles need a pullable virt-v2v-rhel10 that supports --no-fstrim.
       echo "Clearing ForkliftController image overrides (remove NFC Belay leftovers)..."
-      oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=json -p='[
-        {"op":"remove","path":"/spec/controller_image_fqin"},
-        {"op":"remove","path":"/spec/virt_v2v_image_fqin"},
-        {"op":"remove","path":"/spec/virt_v2v_image_xfs_fqin"},
-        {"op":"remove","path":"/spec/deep_inspection_image_fqin"},
-        {"op":"remove","path":"/spec/deep_inspection_image_xfs_fqin"},
-        {"op":"remove","path":"/spec/vddk_image"}
-      ]' 2>/dev/null || echo "  (some image fields already unset — ok)"
+      _forklift_clear_image_fields \
+        /spec/controller_image_fqin \
+        /spec/virt_v2v_image_fqin \
+        /spec/virt_v2v_image_xfs_fqin \
+        /spec/deep_inspection_image_fqin \
+        /spec/deep_inspection_image_xfs_fqin \
+        /spec/vddk_image
 
       controller_img="${STOCK_CONTROLLER_IMAGE:-}"
       virt_v2v_img="${STOCK_VIRT_V2V_IMAGE:-}"
@@ -229,7 +241,16 @@ PY
         echo "Disabling ForkliftController feature_copy_appliance (VDDK path)..."
         oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge \
           -p '{"spec":{"feature_copy_appliance":"false"}}' 2>/dev/null || true
-        # Controller pods read VDDK_IMAGE from this ConfigMap (envFrom) — must clear NFC leftover
+        # Must set CR.spec.vddk_image to VDDKURL (not only clear it): after NFC the operator
+        # keeps an explicit deploy env VDDK_IMAGE=go-nfc; remove alone leaves that sticky.
+        # CM alone is not enough — explicit container env overrides envFrom.
+        echo "Setting ForkliftController vddk_image (VDDK transfer) -> ${VDDKURL}"
+        patch_json=$(VDDK="$VDDKURL" python3 - <<'PY'
+import json, os
+print(json.dumps({"spec": {"vddk_image": os.environ["VDDK"]}}))
+PY
+)
+        oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=merge -p "$patch_json"
         echo "Setting forklift-controller-config VDDK_IMAGE -> ${VDDKURL}"
         oc patch configmap forklift-controller-config -n "$SourceMTVns" --type=merge \
           -p "{\"data\":{\"VDDK_IMAGE\":\"${VDDKURL}\"}}"
@@ -276,13 +297,12 @@ PY
         # transfer image only. Do NOT re-pin controller/virt-v2v/deep from RELATED env —
         # that drifts from CSV updates. Optional STOCK_* env still allows an explicit pin.
         echo "Clearing ForkliftController Belay/NFC image overlays (use stock MTV from operator)..."
-        oc patch forkliftcontroller forklift-controller -n "$SourceMTVns" --type=json -p='[
-          {"op":"remove","path":"/spec/controller_image_fqin"},
-          {"op":"remove","path":"/spec/virt_v2v_image_fqin"},
-          {"op":"remove","path":"/spec/virt_v2v_image_xfs_fqin"},
-          {"op":"remove","path":"/spec/deep_inspection_image_fqin"},
-          {"op":"remove","path":"/spec/deep_inspection_image_xfs_fqin"}
-        ]' 2>/dev/null || echo "  (some image fields already unset — ok)"
+        _forklift_clear_image_fields \
+          /spec/controller_image_fqin \
+          /spec/virt_v2v_image_fqin \
+          /spec/virt_v2v_image_xfs_fqin \
+          /spec/deep_inspection_image_fqin \
+          /spec/deep_inspection_image_xfs_fqin
 
         if [[ -n "${STOCK_CONTROLLER_IMAGE:-}${STOCK_VIRT_V2V_IMAGE:-}${STOCK_VIRT_V2V_IMAGE_XFS:-}${STOCK_DEEP_INSPECTION_IMAGE:-}${STOCK_DEEP_INSPECTION_IMAGE_XFS:-}" ]]; then
           echo "Applying optional STOCK_* ForkliftController image pins for NFC..."
